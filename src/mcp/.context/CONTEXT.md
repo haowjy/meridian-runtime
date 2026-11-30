@@ -56,10 +56,9 @@ call (an abort or timeout sends MCP's cancel notice). A failed start fails calls
 sent again only when it provably did not run: the HTTP server forgot the session (404, or a 400
 mentioning the session), or the session was already gone before the request left.
 
-Each in-flight HTTP exchange's POST uses the exchange's signal as well as the transport's.
-The SDK in legacy mode sends a cancel notice but does not abort the POST on its own. The
-exchange's deadline, caller cancellation or reply size limit now stops that request without
-closing the session or its other requests.
+In legacy mode the SDK sends a cancel notice but needs a per-request signal to abort the POST.
+The session passes the exchange's signal to the SDK, so a deadline, caller cancellation or an
+oversized reply stops only that POST and leaves the session and its other requests open.
 
 `bad_reply` on stdio does not end the session: the SDK reads newline-delimited lines, so one
 unparseable line loses that reply (its call times out) and framing is intact.

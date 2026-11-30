@@ -8,8 +8,8 @@ export class ReplyTooLarge extends Error {
 type Fetch = typeof fetch;
 
 /** The JSON-RPC id of a POSTed request, when the body shows one. */
-function requestId(init: RequestInit): number | string | undefined {
-  if (typeof init.body !== "string") return undefined;
+function requestId(init: RequestInit | undefined): number | string | undefined {
+  if (typeof init?.body !== "string") return undefined;
   try {
     const id = (JSON.parse(init.body) as { id?: unknown }).id;
     return typeof id === "number" || typeof id === "string" ? id : undefined;
@@ -27,20 +27,12 @@ function requestId(init: RequestInit): number | string | undefined {
 export function limitReplies(
   inner: Fetch,
   limit: number,
-  signalFor: (id: number | string) => AbortSignal | undefined,
   onOver: (id: number | string, bytes: number) => void,
 ): Fetch {
   return async (input, init) => {
-    const id = init?.method === "POST" ? requestId(init) : undefined;
-    // In legacy mode the SDK aborts the transport signal only when the session closes.
-    const signal = id === undefined ? undefined : signalFor(id);
-    const response = await inner(
-      input,
-      signal
-        ? { ...init, signal: init?.signal ? AbortSignal.any([init.signal, signal]) : signal }
-        : init,
-    );
+    const response = await inner(input, init);
     if (init?.method !== "POST" || response.body === null) return response;
+    const id = requestId(init);
 
     const declared = Number(response.headers.get("content-length"));
     if (declared > limit) {

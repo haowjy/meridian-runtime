@@ -158,11 +158,8 @@ export class Session {
     }
     const { auth, headers } = spec;
     return new StreamableHTTPClientTransport(new URL(spec.url), {
-      fetch: limitReplies(
-        cfg.fetch,
-        cfg.maxReplyBytes,
-        (id) => this.byId.get(id)?.signal,
-        (id, bytes) => this.replyTooLarge(id, bytes),
+      fetch: limitReplies(cfg.fetch, cfg.maxReplyBytes, (id, bytes) =>
+        this.replyTooLarge(id, bytes),
       ),
       ...(headers ? { requestInit: { headers } } : {}),
       ...(auth
@@ -215,7 +212,12 @@ export class Session {
         }
       }
       try {
-        await send(message, options);
+        await send(
+          message,
+          exchange
+            ? { ...options, requestSignal: options?.requestSignal ?? exchange.signal }
+            : options,
+        );
       } catch (error) {
         // Not connected means nothing was written, so the request can safely go to a new session.
         if (exchange && error instanceof SdkError && error.code === SdkErrorCode.NotConnected)
