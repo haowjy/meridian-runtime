@@ -157,6 +157,26 @@ never reads a model id: the host sets `functionCallIds`. A PDF is held only to t
 It also answers `none` for an image type the wire doesn't accept (each wire lists its types), so
 the caller can send the preview instead.
 
+`ModelInfo.mediaLimits` holds what a provider documents beyond that, each field set only where it
+is documented: per image `maxImageBytes` (the image file; a provider's base64 limit divided by
+4/3) and `maxSide` (longer side in px); per request `maxImages`, `maxTotalImageBytes` (image files
+summed, sent inline or by link) and `maxRequestBytes` (the body, of which inline media count at
+`inlineMediaBytes`, a link nothing); and `manyImages` (above `above` images in one request, every
+image must be at most `maxSide` px on its longer side: Anthropic's 20 and 3,000).
+
+`placeMedia` judges one file and applies the per-file rules; when it answers `none` it says
+`reason` (`type`, `size`, `pages`, `dimensions`) so a caller can tell the model which. `fitMedia`
+is what a caller uses for a request: it takes every candidate file (with its preview, if it has
+one) and returns, per file, the original, the preview or nothing, and whether what is sent fits the
+request-level limits. It sends the preview where the original is refused and where the original
+would go inline, since a smaller file is cheaper at base64 size. The request's non-media bytes
+(`textBytes`, a function called only when some file goes inline) come off `maxRequestBytes`; where the provider documents no request size, the
+caller's own `inlineBytes` bounds inline media, so no route is unbounded. `share` leaves room
+under the limits. Which files to drop when a set doesn't fit (prompt-cache policy) is the
+caller's; it calls `fitMedia` again on what is left. A file that breaks a request limit on its own
+is refused as `size` (the caller never evicts for it), and `fits` is false while the many-image
+rule refuses an image that a smaller set would take, so the caller's drop lifts the rule.
+
 | Wire | Link | Tool result media |
 |---|---|---|
 | `anthropic` (Messages) | image, PDF | inside `tool_result.content` as `image`/`document` blocks; an `is_error` result carries text only (Anthropic rejects media in it) and its media follow the tool results in the same user message |

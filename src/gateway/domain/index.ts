@@ -7,8 +7,14 @@
  */
 
 export {
+  fitMedia,
+  inlineMediaBytes,
+  type MediaCandidate,
+  type MediaChoice,
+  type MediaFit,
   type MediaKind,
   type MediaPlacement,
+  type MediaRefusal,
   mediaKind,
   PDF_PAGE_TOKENS,
   placeMedia,
