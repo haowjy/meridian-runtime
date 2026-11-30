@@ -50,7 +50,7 @@ export function assertCacheTtlsOnWire(model: Pick<ModelInfo, "id" | "promptCache
   }
 }
 
-type Target = Pick<ModelInfo, "id" | "provider" | "wire" | "functionCallIds">;
+type Target = Pick<ModelInfo, "id" | "providerModelId" | "provider" | "wire" | "functionCallIds">;
 
 function mediaPart(part: MediaPart, target: Target): Part {
   const media = wireMediaSource(target, part);
@@ -210,7 +210,7 @@ export interface GeminiParams {
 
 export function toGeminiParams(
   request: GenerateRequest,
-  model: Pick<ModelInfo, "id" | "provider" | "wire" | "functionCallIds">,
+  model: Pick<ModelInfo, "id" | "providerModelId" | "provider" | "wire" | "functionCallIds">,
   call: ResolvedCall,
 ): GeminiParams {
   const system = request.messages
@@ -219,7 +219,7 @@ export function toGeminiParams(
     .filter((text) => text.length > 0)
     .join("\n");
   return {
-    model: model.id,
+    model: model.providerModelId ?? model.id,
     contents: mapContents(request.messages, model),
     config: {
       ...(system ? { systemInstruction: system } : {}),

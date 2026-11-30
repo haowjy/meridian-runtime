@@ -98,7 +98,7 @@ function matchesReasoningOrigin(
   return origin?.provider === targetProviderId && origin?.model === targetModelId;
 }
 
-type MapTarget = Pick<ModelInfo, "id" | "provider" | "wire">;
+type MapTarget = Pick<ModelInfo, "id" | "providerModelId" | "provider" | "wire">;
 
 function mapMediaToAnthropicBlock(part: MediaPart, target: MapTarget): AnthropicContentBlock {
   const media = wireMediaSource(target, part);
@@ -385,6 +385,7 @@ export function toAnthropicMessageParams(
   model: Pick<
     ModelInfo,
     | "id"
+    | "providerModelId"
     | "provider"
     | "wire"
     | "maxOutputTokens"
@@ -417,7 +418,7 @@ export function toAnthropicMessageParams(
     : { system: plainSystem, messages: repaired };
 
   return {
-    model: model.id,
+    model: model.providerModelId ?? model.id,
     max_tokens: model.maxOutputTokens,
     messages: wireMessages,
     stream: true,
