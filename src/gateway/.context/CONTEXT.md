@@ -170,7 +170,7 @@ is what a caller uses for a request: it takes every candidate file (with its pre
 one) and returns, per file, the original, the preview or nothing, and whether what is sent fits the
 request-level limits. It sends the preview where the original is refused and where the original
 would go inline, since a smaller file is cheaper at base64 size. The request's non-media bytes
-(`textBytes`) come off `maxRequestBytes`; where the provider documents no request size, the
+(`textBytes`, a function called only when some file goes inline) come off `maxRequestBytes`; where the provider documents no request size, the
 caller's own `inlineBytes` bounds inline media, so no route is unbounded. `share` leaves room
 under the limits. Which files to drop when a set doesn't fit (prompt-cache policy) is the
 caller's; it calls `fitMedia` again on what is left. A file that breaks a request limit on its own
