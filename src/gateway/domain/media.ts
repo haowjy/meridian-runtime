@@ -222,7 +222,7 @@ export interface MediaFit {
  * one; so does a file that would go inline (a provider takes bytes at base64 size, and a preview is
  * smaller). `fits` judges what is sent against `mediaLimits.maxImages`, `maxTotalImageBytes` and
  * the inline bytes against the request size: `maxRequestBytes` less `textBytes` (the request's
- * non-media bytes), or, when the provider documents none, `inlineBytes` (the caller's own bound,
+ * non-media bytes, asked for only when some file goes inline), or, when the provider documents none, `inlineBytes` (the caller's own bound,
  * for server memory and request size). `share` (default 1) is the part of each of those the set
  * may use. A file that breaks a request limit on its own (`maxTotalImageBytes`, the inline bytes) is
  * refused as `size`, since no set it joins can fit; the caller never has to drop other files for it.
@@ -232,7 +232,7 @@ export interface MediaFit {
 export function fitMedia(
   model: PlacementModel,
   candidates: readonly MediaCandidate[],
-  options: { textBytes?: number; inlineBytes?: number; share?: number } = {},
+  options: { textBytes?: () => number; inlineBytes?: number; share?: number } = {},
 ): MediaFit {
   const place = (file: MediaFile, requestImages: number) =>
     placeMedia(model, { ...file, requestImages });
@@ -253,17 +253,19 @@ export function fitMedia(
 
   const share = options.share ?? 1;
   const limits = model.mediaLimits;
-  const inlineLimit =
-    limits?.maxRequestBytes === undefined
-      ? options.inlineBytes
-      : Math.max(0, limits.maxRequestBytes - (options.textBytes ?? 0));
+  let inlineLimitMemo: number | undefined | null = null;
+  const inlineLimit = () =>
+    (inlineLimitMemo ??=
+      limits?.maxRequestBytes === undefined
+        ? options.inlineBytes
+        : Math.max(0, limits.maxRequestBytes - (options.textBytes?.() ?? 0)));
   const within = (used: number, limit: number | undefined, part = 1) =>
     limit === undefined || used <= limit * part;
   /** Whether a file sent alone would break a request-level limit: no set it joins can fit. */
   const breaksAlone = (media: MediaFile, placement: { transport: "link" | "bytes" }) =>
     (isImage(media) && !within(media.sizeBytes ?? 0, limits?.maxTotalImageBytes)) ||
     (placement.transport === "bytes" &&
-      !within(inlineMediaBytes(media.sizeBytes ?? 0), inlineLimit));
+      !within(inlineMediaBytes(media.sizeBytes ?? 0), inlineLimit()));
 
   // The many-image rule refuses by the count, so a smaller set could take what it refuses.
   let refusedByCount = false;
@@ -306,7 +308,7 @@ export function fitMedia(
       !refusedByCount &&
       within(images, limits?.maxImages, share) &&
       within(imageBytes, limits?.maxTotalImageBytes, share) &&
-      within(inline, inlineLimit, share),
+      (inline === 0 || within(inline, inlineLimit(), share)),
   };
 }
 
