@@ -173,8 +173,9 @@ would go inline, since a smaller file is cheaper at base64 size. The request's n
 (`textBytes`) come off `maxRequestBytes`; where the provider documents no request size, the
 caller's own `inlineBytes` bounds inline media, so no route is unbounded. `share` leaves room
 under the limits. Which files to drop when a set doesn't fit (prompt-cache policy) is the
-caller's; it calls `fitMedia` again on what is left, since dropping images can lift the
-many-image rule.
+caller's; it calls `fitMedia` again on what is left. A file that breaks a request limit on its own
+is refused as `size` (the caller never evicts for it), and `fits` is false while the many-image
+rule refuses an image that a smaller set would take, so the caller's drop lifts the rule.
 
 | Wire | Link | Tool result media |
 |---|---|---|

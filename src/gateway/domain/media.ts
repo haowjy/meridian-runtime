@@ -209,7 +209,10 @@ export type MediaChoice =
 export interface MediaFit {
   /** One per candidate, in order. */
   choices: MediaChoice[];
-  /** Whether what is sent stays within the model's per-request limits (and the caller's `inlineBytes`). */
+  /**
+   * Whether what is sent stays within the model's per-request limits (and the caller's
+   * `inlineBytes`), and no image is refused only for the many-image rule (fewer images would lift it).
+   */
   fits: boolean;
 }
 
@@ -221,8 +224,10 @@ export interface MediaFit {
  * the inline bytes against the request size: `maxRequestBytes` less `textBytes` (the request's
  * non-media bytes), or, when the provider documents none, `inlineBytes` (the caller's own bound,
  * for server memory and request size). `share` (default 1) is the part of each of those the set
- * may use. A candidate refused for its type or size isn't in the request, so it doesn't count
- * toward the many-image rule; one refused only for its dimensions does, which can only be too many.
+ * may use. A file that breaks a request limit on its own (`maxTotalImageBytes`, the inline bytes) is
+ * refused as `size`, since no set it joins can fit; the caller never has to drop other files for it.
+ * A candidate refused for its type or size isn't in the request, so it doesn't count toward the
+ * many-image rule; one refused only for its dimensions does, which can only be too many.
  */
 export function fitMedia(
   model: PlacementModel,
@@ -245,18 +250,44 @@ export function fitMedia(
   const requestImages = candidates.filter(
     (candidate) => isImage(candidate) && (takes(candidate) || takes(standIn(candidate))),
   ).length;
+
+  const share = options.share ?? 1;
+  const limits = model.mediaLimits;
+  const inlineLimit =
+    limits?.maxRequestBytes === undefined
+      ? options.inlineBytes
+      : Math.max(0, limits.maxRequestBytes - (options.textBytes ?? 0));
+  const within = (used: number, limit: number | undefined, part = 1) =>
+    limit === undefined || used <= limit * part;
+  /** Whether a file sent alone would break a request-level limit: no set it joins can fit. */
+  const breaksAlone = (media: MediaFile, placement: { transport: "link" | "bytes" }) =>
+    (isImage(media) && !within(media.sizeBytes ?? 0, limits?.maxTotalImageBytes)) ||
+    (placement.transport === "bytes" &&
+      !within(inlineMediaBytes(media.sizeBytes ?? 0), inlineLimit));
+
+  // The many-image rule refuses by the count, so a smaller set could take what it refuses.
+  let refusedByCount = false;
   const choices = candidates.map((candidate): MediaChoice => {
     const original = place(candidate, requestImages);
     const file = standIn(candidate);
     const preview = file && place(file, requestImages);
-    if (file && preview && preview.transport !== "none" && original.transport !== "link")
+    if (file && preview && preview.transport !== "none" && original.transport !== "link") {
+      if (!breaksAlone(file, preview))
+        return { send: "preview", ...preview, sizeBytes: file.sizeBytes as number };
+    }
+    if (original.transport === "none") {
+      if (original.reason === "dimensions" && place(candidate, 0).transport !== "none")
+        refusedByCount = true;
+      return { send: "none", reason: original.reason };
+    }
+    if (!breaksAlone(candidate, original)) {
+      return { send: "original", ...original, sizeBytes: candidate.sizeBytes ?? 0 };
+    }
+    if (file && preview && preview.transport !== "none" && !breaksAlone(file, preview))
       return { send: "preview", ...preview, sizeBytes: file.sizeBytes as number };
-    if (original.transport === "none") return { send: "none", reason: original.reason };
-    return { send: "original", ...original, sizeBytes: candidate.sizeBytes ?? 0 };
+    return { send: "none", reason: "size" };
   });
 
-  const share = options.share ?? 1;
-  const limits = model.mediaLimits;
   let images = 0;
   let imageBytes = 0;
   let inline = 0;
@@ -269,18 +300,13 @@ export function fitMedia(
     }
     if (choice.transport === "bytes") inline += inlineMediaBytes(choice.sizeBytes);
   });
-  const inlineLimit =
-    limits?.maxRequestBytes === undefined
-      ? options.inlineBytes
-      : Math.max(0, limits.maxRequestBytes - (options.textBytes ?? 0));
-  const within = (used: number, limit: number | undefined) =>
-    limit === undefined || used <= limit * share;
   return {
     choices,
     fits:
-      within(images, limits?.maxImages) &&
-      within(imageBytes, limits?.maxTotalImageBytes) &&
-      within(inline, inlineLimit),
+      !refusedByCount &&
+      within(images, limits?.maxImages, share) &&
+      within(imageBytes, limits?.maxTotalImageBytes, share) &&
+      within(inline, inlineLimit, share),
   };
 }
 
