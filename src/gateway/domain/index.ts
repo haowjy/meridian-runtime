@@ -14,7 +14,6 @@ export {
   type MediaFit,
   type MediaKind,
   type MediaPlacement,
-  type MediaRefusal,
   mediaKind,
   PDF_PAGE_TOKENS,
   placeMedia,
