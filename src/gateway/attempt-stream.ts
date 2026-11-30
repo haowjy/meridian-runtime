@@ -278,12 +278,12 @@ export async function* streamWithRetry(
       if (arrival.event.type !== "end" && arrival.event.type !== "error") return arrival.event;
       const terminal = arrival.event.result;
       if (!terminal) return arrival.event;
-      // A stopped call's finish reason is the adapter's default, not what happened. A stop can
-      // also land before the provider's usage arrives (OpenAI-compatible sends it in the final
-      // chunk). Mark both here so every adapter's partial result is settled and persisted.
+      // A stopped call's finish reason is the adapter's default, not what happened. Any end
+      // without provider usage (a stop before the final usage chunk, or a provider that never
+      // sends one) is unmetered, not free: mark it so every adapter's result is settled as such.
       let result = terminal;
-      if (arrival.event.type === "end" && request.signal?.aborted) {
-        result = { ...terminal, finishReason: null };
+      if (arrival.event.type === "end") {
+        if (request.signal?.aborted) result = { ...result, finishReason: null };
         if (!hasBillableTokenUsage(terminal.usage)) result = withMissingUsageMetering(result);
       }
       return {
