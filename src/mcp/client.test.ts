@@ -130,7 +130,7 @@ describe.each([{ sse: false }, { sse: true }])("over HTTP (sse: $sse)", ({ sse }
     expect(server.seen.filter((s) => s.rpc === "initialize")).toHaveLength(1);
   });
 
-  it("leaves other calls alone when one times out and one is aborted", async () => {
+  it("closes timed-out and aborted request sockets without ending the session", async () => {
     const abort = new AbortController();
     const call = (name: string, extra: object) =>
       client.call(
@@ -149,6 +149,7 @@ describe.each([{ sse: false }, { sse: true }])("over HTTP (sse: $sse)", ({ sse }
     expect(await slow).toMatchObject({ kind: "unreachable", reason: "call_timeout", sent: true });
     expect(await cancelled).toMatchObject({ kind: "aborted", sent: true });
     expect(await fine).toMatchObject({ kind: "answered" });
+    await expect.poll(() => server.closedHangSockets).toBe(2);
     expect(server.seen.filter((s) => s.rpc === "initialize")).toHaveLength(1);
   });
 
