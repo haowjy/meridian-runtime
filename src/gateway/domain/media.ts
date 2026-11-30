@@ -95,12 +95,9 @@ function pdfFits(model: Pick<ModelInfo, "contextWindow">, pages: number): boolea
   return pages * PDF_PAGE_TOKENS <= model.contextWindow * PDF_CONTEXT_SHARE;
 }
 
-/** Why a file can't be sent to a model: what the caller tells the model, so it knows what to change. */
-export type MediaRefusal = "type" | "size" | "pages" | "dimensions";
-
 export type MediaPlacement =
   | { transport: "link" | "bytes"; toolResult: "inside" | "after" | "none" }
-  | { transport: "none"; reason: MediaRefusal };
+  | { transport: "none" };
 
 interface MediaFile {
   mediaType: string;
@@ -122,38 +119,35 @@ type PlacementModel = Pick<
   | "functionCallIds"
 >;
 
-/** The reason an image breaks the model's per-image limits, or null. `requestImages` is how many images the request carries. */
-function imageRefusal(
+function imageFits(
   limits: MediaLimits | undefined,
   media: MediaFile,
   requestImages: number,
-): MediaRefusal | null {
-  if (!limits) return null;
+): boolean {
+  if (!limits) return true;
   const { sizeBytes, longSide } = media;
   if (
     limits.maxImageBytes !== undefined &&
     sizeBytes !== undefined &&
     sizeBytes > limits.maxImageBytes
   )
-    return "size";
+    return false;
   if (limits.maxSide !== undefined && longSide !== undefined && longSide > limits.maxSide)
-    return "dimensions";
+    return false;
   const { manyImages } = limits;
   if (manyImages && requestImages > manyImages.above)
-    return longSide !== undefined && longSide <= manyImages.maxSide ? null : "dimensions";
-  return null;
+    return longSide !== undefined && longSide <= manyImages.maxSide;
+  return true;
 }
 
 /**
  * How to send a file of this type (and size, when known) to this model: as a link, as bytes, or
- * not at all, with the `reason` when not. `none` covers a kind the model doesn't take, an image
- * type its wire doesn't accept (the caller can send a preview instead), a file over the
- * provider's link limit or, for an image, its file size limit (`size`), a PDF (when its `pages`
- * are known) too long for the model's context window, an image whose longer side is over
- * `mediaLimits.maxSide` or isn't known to fit the limit that applies to a request with many
- * images (`mediaLimits.manyImages`, judged from `requestImages`) (`dimensions`), and,
- * when `inToolResult` is set, a model that takes no media in a tool result; the caller then
- * describes the file in text. The wire decides whether a link works, so this never answers
+ * not at all. `none` covers unsupported media types, files over the provider's link limit,
+ * PDFs whose page count is too high for the model's context window, and images that break a
+ * size or dimension limit. The many-image rule (`mediaLimits.manyImages`) needs a known
+ * long side when `requestImages` exceeds its threshold. With `inToolResult` set, a model
+ * that can't take the file in a tool result also answers `none`.
+ * The wire decides whether a link works, so this never answers
  * `bytes` for a file a link could carry. `toolResult` says where a tool result's media go
  * (`none`: nowhere, for a model that takes media only in a user message). `fitMedia` is the
  * one to call for a request: it judges the files together.
@@ -166,28 +160,25 @@ export function placeMedia(
   },
 ): MediaPlacement {
   const kind = mediaKind(media.mediaType);
-  if (kind === null || !model.inputModalities.includes(kind))
-    return { transport: "none", reason: "type" };
-  if (!wireAccepts(model.wire, kind, media.mediaType)) return { transport: "none", reason: "type" };
+  if (kind === null || !model.inputModalities.includes(kind)) return { transport: "none" };
+  if (!wireAccepts(model.wire, kind, media.mediaType)) return { transport: "none" };
   if (kind === "pdf" && media.pages !== undefined && !pdfFits(model, media.pages))
-    return { transport: "none", reason: "pages" };
-  if (kind === "image") {
-    const refusal = imageRefusal(model.mediaLimits, media, media.requestImages ?? 0);
-    if (refusal) return { transport: "none", reason: refusal };
-  }
+    return { transport: "none" };
+  if (kind === "image" && !imageFits(model.mediaLimits, media, media.requestImages ?? 0))
+    return { transport: "none" };
   const inToolResultTypes = WIRES[model.wire].toolResultImageTypes;
   if (
     media.inToolResult &&
     kind === "image" &&
     inToolResultTypes?.includes(media.mediaType) === false
   )
-    return { transport: "none", reason: "type" };
+    return { transport: "none" };
   const toolResult = WIRES[model.wire].toolResult(model);
-  if (toolResult === "none" && media.inToolResult) return { transport: "none", reason: "type" };
+  if (toolResult === "none" && media.inToolResult) return { transport: "none" };
   if (!linksWork(model, kind)) return { transport: "bytes", toolResult };
   const { maxLinkBytes } = model;
   if (maxLinkBytes !== undefined && media.sizeBytes !== undefined && media.sizeBytes > maxLinkBytes)
-    return { transport: "none", reason: "size" };
+    return { transport: "none" };
   return { transport: "link", toolResult };
 }
 
@@ -204,7 +195,7 @@ export type MediaChoice =
       /** Bytes of the file sent. */
       sizeBytes: number;
     }
-  | { send: "none"; reason: MediaRefusal };
+  | { send: "none" };
 
 export interface MediaFit {
   /** One per candidate, in order. */
@@ -225,9 +216,9 @@ export interface MediaFit {
  * non-media bytes, asked for only when some file goes inline), or, when the provider documents none, `inlineBytes` (the caller's own bound,
  * for server memory and request size). `share` (default 1) is the part of each of those the set
  * may use. A file that breaks a request limit on its own (`maxTotalImageBytes`, the inline bytes) is
- * refused as `size`, since no set it joins can fit; the caller never has to drop other files for it.
- * A candidate refused for its type or size isn't in the request, so it doesn't count toward the
- * many-image rule; one refused only for its dimensions does, which can only be too many.
+ * refused, since no set it joins can fit; the caller never has to drop other files for it.
+ * The many-image rule counts image candidates that pass placement with the count set to zero
+ * (as an original or a preview).
  */
 export function fitMedia(
   model: PlacementModel,
@@ -267,7 +258,6 @@ export function fitMedia(
     (placement.transport === "bytes" &&
       !within(inlineMediaBytes(media.sizeBytes ?? 0), inlineLimit()));
 
-  // The many-image rule refuses by the count, so a smaller set could take what it refuses.
   let refusedByCount = false;
   const choices = candidates.map((candidate): MediaChoice => {
     const original = place(candidate, requestImages);
@@ -278,16 +268,16 @@ export function fitMedia(
         return { send: "preview", ...preview, sizeBytes: file.sizeBytes as number };
     }
     if (original.transport === "none") {
-      if (original.reason === "dimensions" && place(candidate, 0).transport !== "none")
-        refusedByCount = true;
-      return { send: "none", reason: original.reason };
+      // Only the many-image rule can turn a file that fits at count zero into a refusal.
+      if (limits?.manyImages && takes(candidate)) refusedByCount = true;
+      return { send: "none" };
     }
     if (!breaksAlone(candidate, original)) {
       return { send: "original", ...original, sizeBytes: candidate.sizeBytes ?? 0 };
     }
     if (file && preview && preview.transport !== "none" && !breaksAlone(file, preview))
       return { send: "preview", ...preview, sizeBytes: file.sizeBytes as number };
-    return { send: "none", reason: "size" };
+    return { send: "none" };
   });
 
   let images = 0;

@@ -194,25 +194,20 @@ describe("placeMedia", () => {
     });
     expect(placeMedia({ ...chatModel, inputModalities: ["text"] }, IMAGE_LINK)).toEqual({
       transport: "none",
-      reason: "type",
     });
     expect(
       placeMedia(
         { ...chatModel, imageLinks: true, maxLinkBytes: 10 },
         { mediaType: "image/png", sizeBytes: 11 },
       ),
-    ).toEqual({ transport: "none", reason: "size" });
+    ).toEqual({ transport: "none" });
   });
 
   it("answers none for an image type the wire does not accept, so the caller can send a preview", () => {
     expect(placeMedia(model("anthropic"), { mediaType: "image/heic" })).toEqual({
       transport: "none",
-      reason: "type",
     });
-    expect(placeMedia(model("openai"), { mediaType: "image/bmp" })).toEqual({
-      transport: "none",
-      reason: "type",
-    });
+    expect(placeMedia(model("openai"), { mediaType: "image/bmp" })).toEqual({ transport: "none" });
     expect(placeMedia(gemini(true), { mediaType: "image/heic" })).toEqual({
       transport: "link",
       toolResult: "inside",
@@ -225,10 +220,7 @@ describe("placeMedia", () => {
       transport: "link",
       toolResult: "inside",
     });
-    expect(placeMedia(gemini(false), inToolResult)).toEqual({
-      transport: "none",
-      reason: "type",
-    });
+    expect(placeMedia(gemini(false), inToolResult)).toEqual({ transport: "none" });
     expect(placeMedia(gemini(false), { mediaType: "application/pdf" })).toEqual({
       transport: "link",
       toolResult: "none",
