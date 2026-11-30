@@ -4,14 +4,14 @@
  * https://github.com/haowjy/meridian-flow-docs/blob/main/kb/wiki/agents/files-the-model-sees.md
  *
  * Two levels, because they change independently: the model says which kinds it takes
- * (`inputModalities`, copied from models.dev) and how large a file its provider fetches by link
- * (`maxLinkBytes`); the wire format says whether a link works per kind and where a tool result's
+ * (`inputModalities`, copied from models.dev), how large a file its provider fetches by link
+ * (`maxLinkBytes`) and its other limits (`mediaLimits`); the wire format says whether a link works per kind and where a tool result's
  * media goes. Two models of one provider can differ by wire (OpenAI Chat against Responses).
  * Placement is looked up by model, not wire alone: the Gemini wire keys it on the model's
  * `functionCallIds` (nested `functionResponse` parts need Gemini 3), and an OpenAI-compatible host
  * may or may not fetch image links. Nothing here reads a model id: the host sets each fact.
  */
-import type { BuiltinAdapter, MediaPart, ModelInfo } from "./types.js";
+import type { BuiltinAdapter, MediaLimits, MediaPart, ModelInfo } from "./types.js";
 
 export type MediaKind = "image" | "pdf";
 
@@ -21,6 +21,11 @@ export type MediaKind = "image" | "pdf";
  * PDF fits (`placeMedia`) and for pricing one in a context estimate.
  */
 export const PDF_PAGE_TOKENS = 2_000;
+
+/** The size of `sizeBytes` of media sent inline: base64 carries 3 bytes in 4 characters. */
+export function inlineMediaBytes(sizeBytes: number): number {
+  return Math.ceil(sizeBytes / 3) * 4;
+}
 
 /** The share of a model's context window a PDF may take as media, so the conversation still fits around it. */
 const PDF_CONTEXT_SHARE = 0.5;
@@ -90,6 +95,23 @@ function pdfFits(model: Pick<ModelInfo, "contextWindow">, pages: number): boolea
   return pages * PDF_PAGE_TOKENS <= model.contextWindow * PDF_CONTEXT_SHARE;
 }
 
+function imageFits(
+  limits: MediaLimits | undefined,
+  media: { sizeBytes?: number; longSide?: number; requestImages?: number },
+): boolean {
+  if (!limits) return true;
+  const { maxImageBytes, manyImages } = limits;
+  if (
+    maxImageBytes !== undefined &&
+    media.sizeBytes !== undefined &&
+    media.sizeBytes > maxImageBytes
+  )
+    return false;
+  if (manyImages && (media.requestImages ?? 0) > manyImages.above)
+    return media.longSide !== undefined && media.longSide <= manyImages.maxSide;
+  return true;
+}
+
 export type MediaPlacement =
   | { transport: "link" | "bytes"; toolResult: "inside" | "after" | "none" }
   | { transport: "none" };
@@ -98,7 +120,10 @@ export type MediaPlacement =
  * How to send a file of this type (and size, when known) to this model: as a link, as bytes, or
  * not at all. `none` covers a kind the model doesn't take, an image type its wire doesn't
  * accept (the caller can send a preview instead), a file over the provider's link limit, a PDF
- * (when its `pages` are known) too long for the model's context window, and,
+ * (when its `pages` are known) too long for the model's context window, an image over the
+ * provider's size limit, an image whose longer side isn't known to fit the limit that applies
+ * to a request with many images (`mediaLimits.manyImages`, judged from `requestImages`; the
+ * caller can send a smaller preview), and,
  * when `inToolResult` is set, a model that takes no media in a tool result; the caller then
  * describes the file in text. The wire decides whether a link works, so this never answers
  * `bytes` for a file a link could carry. `toolResult` says where a tool result's media go
@@ -107,15 +132,31 @@ export type MediaPlacement =
 export function placeMedia(
   model: Pick<
     ModelInfo,
-    "wire" | "inputModalities" | "maxLinkBytes" | "imageLinks" | "contextWindow" | "functionCallIds"
+    | "wire"
+    | "inputModalities"
+    | "maxLinkBytes"
+    | "mediaLimits"
+    | "imageLinks"
+    | "contextWindow"
+    | "functionCallIds"
   >,
-  media: { mediaType: string; sizeBytes?: number; pages?: number; inToolResult?: true },
+  media: {
+    mediaType: string;
+    sizeBytes?: number;
+    pages?: number;
+    inToolResult?: true;
+    /** An image's longer side in pixels, when known. */
+    longSide?: number;
+    /** How many images the request will carry, this one included. */
+    requestImages?: number;
+  },
 ): MediaPlacement {
   const kind = mediaKind(media.mediaType);
   if (kind === null || !model.inputModalities.includes(kind)) return { transport: "none" };
   if (!wireAccepts(model.wire, kind, media.mediaType)) return { transport: "none" };
   if (kind === "pdf" && media.pages !== undefined && !pdfFits(model, media.pages))
     return { transport: "none" };
+  if (kind === "image" && !imageFits(model.mediaLimits, media)) return { transport: "none" };
   const inToolResultTypes = WIRES[model.wire].toolResultImageTypes;
   if (
     media.inToolResult &&

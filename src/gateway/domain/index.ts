@@ -7,6 +7,7 @@
  */
 
 export {
+  inlineMediaBytes,
   type MediaKind,
   type MediaPlacement,
   mediaKind,

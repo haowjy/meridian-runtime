@@ -71,6 +71,18 @@ export interface ReasoningSupport {
   thinksByDefault?: true;
 }
 
+/** What a provider accepts as media, each limit set only where the provider documents it. */
+export interface MediaLimits {
+  /** Largest image file, in bytes of the file itself (a provider's base64 limit divided by 4/3). */
+  maxImageBytes?: number;
+  /** Most images in one request, counting every image resent from earlier turns. */
+  maxImages?: number;
+  /** Largest request body in bytes; media sent inline counts at its base64 size (`inlineMediaBytes`), a link not at all. */
+  maxRequestBytes?: number;
+  /** A request with more than `above` images takes only images at most `maxSide` px on the longer side. */
+  manyImages?: { above: number; maxSide: number };
+}
+
 /**
  * Static model metadata registered per provider. `provider` is the id of the
  * ProviderConfig that declares the model.
@@ -97,6 +109,8 @@ export interface ModelInfo {
   inputModalities: readonly InputModality[];
   /** Largest file in bytes its provider fetches by link, where the provider documents one. */
   maxLinkBytes?: number;
+  /** What its provider accepts in one request, where documented (`placeMedia` applies them). */
+  mediaLimits?: MediaLimits;
   /**
    * Function calls carry ids their results pair with. On the Gemini wire that comes with three
    * behaviours: each function call carries an `id`, a function response may hold media, and a

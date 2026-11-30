@@ -157,6 +157,17 @@ never reads a model id: the host sets `functionCallIds`. A PDF is held only to t
 It also answers `none` for an image type the wire doesn't accept (each wire lists its types), so
 the caller can send the preview instead.
 
+`ModelInfo.mediaLimits` holds what a provider documents beyond that, each field set only where it
+is documented: `maxImageBytes` (the image file; a provider's base64 limit divided by 4/3),
+`maxImages` and `maxRequestBytes` per request, and `manyImages` (above `above` images in one
+request, every image must be at most `maxSide` px on its longer side: Anthropic's 20 and 3,000).
+`placeMedia` applies the two per-file rules: `none` for an image over `maxImageBytes`, and, given
+`requestImages` (how many images the request will carry), for an image whose `longSide` is unknown
+or over `maxSide`, so the caller sends a smaller preview. The count and the request size are
+across files, so the caller applies them (`inlineMediaBytes` is a file's size as base64, which is
+what inline media counts for in `maxRequestBytes`; a link counts for nothing) and leaves out what
+doesn't fit with a note the model reads.
+
 | Wire | Link | Tool result media |
 |---|---|---|
 | `anthropic` (Messages) | image, PDF | inside `tool_result.content` as `image`/`document` blocks; an `is_error` result carries text only (Anthropic rejects media in it) and its media follow the tool results in the same user message |
