@@ -253,6 +253,36 @@ describe("streamWithRetry retry-after", () => {
   });
 });
 
+describe("metering", () => {
+  const endWith = (usage: GenerateResult["usage"]) =>
+    async function* (): AsyncGenerator<StreamEvent> {
+      yield start;
+      yield { type: "end", result: { ...END_RESULT, usage } };
+    };
+  const run = async (script: Script) =>
+    last(
+      await collect(
+        streamWithRetry(scriptedAdapter([script]).adapter, REQUEST, MODEL, LEVELS, RETRY, {
+          stallMs: 1_000,
+          ceilingMs: 10_000,
+        }),
+      ),
+    );
+
+  it("marks a completed stream without provider usage as missing_usage", async () => {
+    const terminal = await run(endWith({ inputTokens: 0, outputTokens: 0 }));
+    expect(terminal).toMatchObject({
+      type: "end",
+      result: { meteringStatus: "missing_usage", finishReason: "end_turn" },
+    });
+  });
+
+  it("leaves a completed stream with usage unflagged", async () => {
+    const terminal = await run(endWith({ inputTokens: 1, outputTokens: 1 }));
+    expect(terminal?.type === "end" && terminal.result.meteringStatus).toBeFalsy();
+  });
+});
+
 describe("per-attempt timing", () => {
   it("omits generation timing when a slow consumer backpressures the byte-bounded buffer", async () => {
     let time = 0;
