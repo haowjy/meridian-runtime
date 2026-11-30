@@ -95,82 +95,193 @@ function pdfFits(model: Pick<ModelInfo, "contextWindow">, pages: number): boolea
   return pages * PDF_PAGE_TOKENS <= model.contextWindow * PDF_CONTEXT_SHARE;
 }
 
-function imageFits(
-  limits: MediaLimits | undefined,
-  media: { sizeBytes?: number; longSide?: number; requestImages?: number },
-): boolean {
-  if (!limits) return true;
-  const { maxImageBytes, manyImages } = limits;
-  if (
-    maxImageBytes !== undefined &&
-    media.sizeBytes !== undefined &&
-    media.sizeBytes > maxImageBytes
-  )
-    return false;
-  if (manyImages && (media.requestImages ?? 0) > manyImages.above)
-    return media.longSide !== undefined && media.longSide <= manyImages.maxSide;
-  return true;
-}
+/** Why a file can't be sent to a model: what the caller tells the model, so it knows what to change. */
+export type MediaRefusal = "type" | "size" | "pages" | "dimensions";
 
 export type MediaPlacement =
   | { transport: "link" | "bytes"; toolResult: "inside" | "after" | "none" }
-  | { transport: "none" };
+  | { transport: "none"; reason: MediaRefusal };
+
+interface MediaFile {
+  mediaType: string;
+  sizeBytes?: number;
+  pages?: number;
+  inToolResult?: true;
+  /** An image's longer side in pixels, when known. */
+  longSide?: number;
+}
+
+type PlacementModel = Pick<
+  ModelInfo,
+  | "wire"
+  | "inputModalities"
+  | "maxLinkBytes"
+  | "mediaLimits"
+  | "imageLinks"
+  | "contextWindow"
+  | "functionCallIds"
+>;
+
+/** The reason an image breaks the model's per-image limits, or null. `requestImages` is how many images the request carries. */
+function imageRefusal(
+  limits: MediaLimits | undefined,
+  media: MediaFile,
+  requestImages: number,
+): MediaRefusal | null {
+  if (!limits) return null;
+  const { sizeBytes, longSide } = media;
+  if (
+    limits.maxImageBytes !== undefined &&
+    sizeBytes !== undefined &&
+    sizeBytes > limits.maxImageBytes
+  )
+    return "size";
+  if (limits.maxSide !== undefined && longSide !== undefined && longSide > limits.maxSide)
+    return "dimensions";
+  const { manyImages } = limits;
+  if (manyImages && requestImages > manyImages.above)
+    return longSide !== undefined && longSide <= manyImages.maxSide ? null : "dimensions";
+  return null;
+}
 
 /**
  * How to send a file of this type (and size, when known) to this model: as a link, as bytes, or
- * not at all. `none` covers a kind the model doesn't take, an image type its wire doesn't
- * accept (the caller can send a preview instead), a file over the provider's link limit, a PDF
- * (when its `pages` are known) too long for the model's context window, an image over the
- * provider's size limit, an image whose longer side isn't known to fit the limit that applies
- * to a request with many images (`mediaLimits.manyImages`, judged from `requestImages`; the
- * caller can send a smaller preview), and,
+ * not at all, with the `reason` when not. `none` covers a kind the model doesn't take, an image
+ * type its wire doesn't accept (the caller can send a preview instead), a file over the
+ * provider's link limit or, for an image, its file size limit (`size`), a PDF (when its `pages`
+ * are known) too long for the model's context window, an image whose longer side is over
+ * `mediaLimits.maxSide` or isn't known to fit the limit that applies to a request with many
+ * images (`mediaLimits.manyImages`, judged from `requestImages`) (`dimensions`), and,
  * when `inToolResult` is set, a model that takes no media in a tool result; the caller then
  * describes the file in text. The wire decides whether a link works, so this never answers
  * `bytes` for a file a link could carry. `toolResult` says where a tool result's media go
- * (`none`: nowhere, for a model that takes media only in a user message).
+ * (`none`: nowhere, for a model that takes media only in a user message). `fitMedia` is the
+ * one to call for a request: it judges the files together.
  */
 export function placeMedia(
-  model: Pick<
-    ModelInfo,
-    | "wire"
-    | "inputModalities"
-    | "maxLinkBytes"
-    | "mediaLimits"
-    | "imageLinks"
-    | "contextWindow"
-    | "functionCallIds"
-  >,
-  media: {
-    mediaType: string;
-    sizeBytes?: number;
-    pages?: number;
-    inToolResult?: true;
-    /** An image's longer side in pixels, when known. */
-    longSide?: number;
+  model: PlacementModel,
+  media: MediaFile & {
     /** How many images the request will carry, this one included. */
     requestImages?: number;
   },
 ): MediaPlacement {
   const kind = mediaKind(media.mediaType);
-  if (kind === null || !model.inputModalities.includes(kind)) return { transport: "none" };
-  if (!wireAccepts(model.wire, kind, media.mediaType)) return { transport: "none" };
+  if (kind === null || !model.inputModalities.includes(kind))
+    return { transport: "none", reason: "type" };
+  if (!wireAccepts(model.wire, kind, media.mediaType)) return { transport: "none", reason: "type" };
   if (kind === "pdf" && media.pages !== undefined && !pdfFits(model, media.pages))
-    return { transport: "none" };
-  if (kind === "image" && !imageFits(model.mediaLimits, media)) return { transport: "none" };
+    return { transport: "none", reason: "pages" };
+  if (kind === "image") {
+    const refusal = imageRefusal(model.mediaLimits, media, media.requestImages ?? 0);
+    if (refusal) return { transport: "none", reason: refusal };
+  }
   const inToolResultTypes = WIRES[model.wire].toolResultImageTypes;
   if (
     media.inToolResult &&
     kind === "image" &&
     inToolResultTypes?.includes(media.mediaType) === false
   )
-    return { transport: "none" };
+    return { transport: "none", reason: "type" };
   const toolResult = WIRES[model.wire].toolResult(model);
-  if (toolResult === "none" && media.inToolResult) return { transport: "none" };
+  if (toolResult === "none" && media.inToolResult) return { transport: "none", reason: "type" };
   if (!linksWork(model, kind)) return { transport: "bytes", toolResult };
   const { maxLinkBytes } = model;
   if (maxLinkBytes !== undefined && media.sizeBytes !== undefined && media.sizeBytes > maxLinkBytes)
-    return { transport: "none" };
+    return { transport: "none", reason: "size" };
   return { transport: "link", toolResult };
+}
+
+/** A file a request may carry, with the smaller stand-in the caller can send in its place (an image's preview). */
+export interface MediaCandidate extends MediaFile {
+  preview?: { mediaType: string; sizeBytes: number; longSide?: number };
+}
+
+export type MediaChoice =
+  | {
+      send: "original" | "preview";
+      transport: "link" | "bytes";
+      toolResult: "inside" | "after" | "none";
+      /** Bytes of the file sent. */
+      sizeBytes: number;
+    }
+  | { send: "none"; reason: MediaRefusal };
+
+export interface MediaFit {
+  /** One per candidate, in order. */
+  choices: MediaChoice[];
+  /** Whether what is sent stays within the model's per-request limits (and the caller's `inlineBytes`). */
+  fits: boolean;
+}
+
+/**
+ * Whether this set of files fits one request to this model, and what to send for each: the
+ * original, the preview, or nothing. A file over a per-file limit goes as its preview when it has
+ * one; so does a file that would go inline (a provider takes bytes at base64 size, and a preview is
+ * smaller). `fits` judges what is sent against `mediaLimits.maxImages`, `maxTotalImageBytes` and
+ * the inline bytes against the request size: `maxRequestBytes` less `textBytes` (the request's
+ * non-media bytes), or, when the provider documents none, `inlineBytes` (the caller's own bound,
+ * for server memory and request size). `share` (default 1) is the part of each of those the set
+ * may use. A candidate refused for its type or size isn't in the request, so it doesn't count
+ * toward the many-image rule; one refused only for its dimensions does, which can only be too many.
+ */
+export function fitMedia(
+  model: PlacementModel,
+  candidates: readonly MediaCandidate[],
+  options: { textBytes?: number; inlineBytes?: number; share?: number } = {},
+): MediaFit {
+  const place = (file: MediaFile, requestImages: number) =>
+    placeMedia(model, { ...file, requestImages });
+  const standIn = ({ preview, inToolResult }: MediaCandidate): MediaFile | null =>
+    preview
+      ? {
+          mediaType: preview.mediaType,
+          sizeBytes: preview.sizeBytes,
+          ...(preview.longSide === undefined ? {} : { longSide: preview.longSide }),
+          ...(inToolResult ? { inToolResult } : {}),
+        }
+      : null;
+  const isImage = (file: MediaFile) => mediaKind(file.mediaType) === "image";
+  const takes = (file: MediaFile | null) => file !== null && place(file, 0).transport !== "none";
+  const requestImages = candidates.filter(
+    (candidate) => isImage(candidate) && (takes(candidate) || takes(standIn(candidate))),
+  ).length;
+  const choices = candidates.map((candidate): MediaChoice => {
+    const original = place(candidate, requestImages);
+    const file = standIn(candidate);
+    const preview = file && place(file, requestImages);
+    if (file && preview && preview.transport !== "none" && original.transport !== "link")
+      return { send: "preview", ...preview, sizeBytes: file.sizeBytes as number };
+    if (original.transport === "none") return { send: "none", reason: original.reason };
+    return { send: "original", ...original, sizeBytes: candidate.sizeBytes ?? 0 };
+  });
+
+  const share = options.share ?? 1;
+  const limits = model.mediaLimits;
+  let images = 0;
+  let imageBytes = 0;
+  let inline = 0;
+  candidates.forEach((candidate, index) => {
+    const choice = choices[index] as MediaChoice;
+    if (choice.send === "none") return;
+    if (isImage(candidate)) {
+      images += 1;
+      imageBytes += choice.sizeBytes;
+    }
+    if (choice.transport === "bytes") inline += inlineMediaBytes(choice.sizeBytes);
+  });
+  const inlineLimit =
+    limits?.maxRequestBytes === undefined
+      ? options.inlineBytes
+      : Math.max(0, limits.maxRequestBytes - (options.textBytes ?? 0));
+  const within = (used: number, limit: number | undefined) =>
+    limit === undefined || used <= limit * share;
+  return {
+    choices,
+    fits:
+      within(images, limits?.maxImages) &&
+      within(imageBytes, limits?.maxTotalImageBytes) &&
+      within(inline, inlineLimit),
+  };
 }
 
 export type WireMediaSource =

@@ -158,15 +158,23 @@ It also answers `none` for an image type the wire doesn't accept (each wire list
 the caller can send the preview instead.
 
 `ModelInfo.mediaLimits` holds what a provider documents beyond that, each field set only where it
-is documented: `maxImageBytes` (the image file; a provider's base64 limit divided by 4/3),
-`maxImages` and `maxRequestBytes` per request, and `manyImages` (above `above` images in one
-request, every image must be at most `maxSide` px on its longer side: Anthropic's 20 and 3,000).
-`placeMedia` applies the two per-file rules: `none` for an image over `maxImageBytes`, and, given
-`requestImages` (how many images the request will carry), for an image whose `longSide` is unknown
-or over `maxSide`, so the caller sends a smaller preview. The count and the request size are
-across files, so the caller applies them (`inlineMediaBytes` is a file's size as base64, which is
-what inline media counts for in `maxRequestBytes`; a link counts for nothing) and leaves out what
-doesn't fit with a note the model reads.
+is documented: per image `maxImageBytes` (the image file; a provider's base64 limit divided by
+4/3) and `maxSide` (longer side in px); per request `maxImages`, `maxTotalImageBytes` (image files
+summed, sent inline or by link) and `maxRequestBytes` (the body, of which inline media count at
+`inlineMediaBytes`, a link nothing); and `manyImages` (above `above` images in one request, every
+image must be at most `maxSide` px on its longer side: Anthropic's 20 and 3,000).
+
+`placeMedia` judges one file and applies the per-file rules; when it answers `none` it says
+`reason` (`type`, `size`, `pages`, `dimensions`) so a caller can tell the model which. `fitMedia`
+is what a caller uses for a request: it takes every candidate file (with its preview, if it has
+one) and returns, per file, the original, the preview or nothing, and whether what is sent fits the
+request-level limits. It sends the preview where the original is refused and where the original
+would go inline, since a smaller file is cheaper at base64 size. The request's non-media bytes
+(`textBytes`) come off `maxRequestBytes`; where the provider documents no request size, the
+caller's own `inlineBytes` bounds inline media, so no route is unbounded. `share` leaves room
+under the limits. Which files to drop when a set doesn't fit (prompt-cache policy) is the
+caller's; it calls `fitMedia` again on what is left, since dropping images can lift the
+many-image rule.
 
 | Wire | Link | Tool result media |
 |---|---|---|
