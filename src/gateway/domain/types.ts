@@ -86,6 +86,8 @@ export interface ModelInfo {
   /** Underlying tokenizer family. */
   tokenizer: TokenizerFamily;
   id: string;
+  /** The id the provider's API knows the model by, when it differs from `id`. The wire carries it; events, results and errors carry `id`. */
+  providerModelId?: string;
   provider: string;
   displayName: string;
   contextWindow: number;

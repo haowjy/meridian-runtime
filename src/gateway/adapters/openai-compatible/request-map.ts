@@ -216,11 +216,11 @@ function mapReasoningEffort(
  */
 export function toOpenAIChatCompletionParams(
   request: GenerateRequest,
-  model: Pick<ModelInfo, "id" | "wire" | "imageLinks">,
+  model: Pick<ModelInfo, "id" | "providerModelId" | "wire" | "imageLinks">,
   call: ResolvedCall,
 ): OpenAI.Chat.Completions.ChatCompletionCreateParams {
   return {
-    model: model.id,
+    model: model.providerModelId ?? model.id,
     messages: mapMessages(request.messages, model),
     tools: mapTools(request.tools),
     reasoning_effort: mapReasoningEffort(call.reasoning),

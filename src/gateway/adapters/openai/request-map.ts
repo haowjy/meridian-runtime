@@ -318,7 +318,7 @@ export function toOpenAIResponsesParams(
   const cacheTtl = call.cacheTtlSeconds === null ? undefined : TTL_WIRE.get(call.cacheTtlSeconds);
 
   return {
-    model: modelId,
+    model: model.providerModelId ?? modelId,
     input,
     stream: true,
     include: ["reasoning.encrypted_content" as const],

@@ -77,7 +77,7 @@ only map it to wire fields and reject at construction (`assertCacheTtlsOnWire`) 
 whose cache lifetimes they cannot send. The host's model list (`ProviderConfig.models`) maps
 model IDs to provider adapters and carries, per model, context, pricing, cache descriptor and the
 required tokenizer family. Duplicate model IDs warn during construction rather than silently replacing
-an entry. Where a host keeps those facts and how it checks them is the host's own.
+an entry. `ProviderModel.providerModelId` is the name a provider's API knows a model by when it differs from `id` (one model served by several hosts under different names): every adapter sends `providerModelId ?? id`, and routing, events, results and errors keep `id`. Where a host keeps those facts and how it checks them is the host's own.
 
 `attempt-stream.ts` is the only retry layer. Provider SDK retries are disabled.
 Retry occurs only before committed text or tool output; reasoning-only
