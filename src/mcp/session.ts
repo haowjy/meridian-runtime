@@ -22,6 +22,7 @@ export type SessionEnd = Extract<McpEvent, { type: "session_ended" }>["reason"];
 
 /** One request's trip over the wire. The caller reads it when `exchange` returns. */
 export interface Exchange {
+  signal: AbortSignal;
   /** True once the transport took the request: from then on it may have run. */
   sent: boolean;
   /** The session ended while the request was in flight and no reply had come. */
@@ -157,8 +158,11 @@ export class Session {
     }
     const { auth, headers } = spec;
     return new StreamableHTTPClientTransport(new URL(spec.url), {
-      fetch: limitReplies(cfg.fetch, cfg.maxReplyBytes, (id, bytes) =>
-        this.replyTooLarge(id, bytes),
+      fetch: limitReplies(
+        cfg.fetch,
+        cfg.maxReplyBytes,
+        (id) => this.byId.get(id)?.signal,
+        (id, bytes) => this.replyTooLarge(id, bytes),
       ),
       ...(headers ? { requestInit: { headers } } : {}),
       ...(auth
@@ -268,14 +272,14 @@ export class Session {
     signal: AbortSignal,
     run: (signal: AbortSignal, timeout: number) => Promise<unknown>,
   ): Promise<Exchange> {
-    const exchange: Exchange = { sent: false };
     const own = new AbortController();
+    const exchange: Exchange = { sent: false, signal: AbortSignal.any([signal, own.signal]) };
     this.active++;
     clearTimeout(this.idleTimer);
     this.waiting.set(token, exchange);
     this.aborts.set(exchange, () => own.abort());
     try {
-      await run(AbortSignal.any([signal, own.signal]), NO_SDK_TIMEOUT);
+      await run(exchange.signal, NO_SDK_TIMEOUT);
     } catch (error) {
       exchange.error = error;
     } finally {

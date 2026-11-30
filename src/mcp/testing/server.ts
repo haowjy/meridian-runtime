@@ -37,6 +37,7 @@ export interface TestServer {
   url: string;
   origin: string;
   seen: Seen[];
+  readonly closedHangSockets: number;
   behaviour: Behaviour;
   /** Make the server forget every session it issued. */
   forgetSessions(): void;
@@ -113,6 +114,7 @@ export async function startServer(overrides: Partial<Behaviour> = {}): Promise<T
   const seen: Seen[] = [];
   const sessions = new Set<string>();
   let counter = 0;
+  let closedHangSockets = 0;
 
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     let raw = "";
@@ -205,6 +207,7 @@ export async function startServer(overrides: Partial<Behaviour> = {}): Promise<T
         });
       }
       case "tools/call": {
+        if (body.params.name === "hang") req.socket.once("close", () => closedHangSockets++);
         const result = callTool(body.params.name, body.params.arguments ?? {});
         if (!result)
           return reply(
@@ -231,6 +234,9 @@ export async function startServer(overrides: Partial<Behaviour> = {}): Promise<T
     url: `${origin}/mcp`,
     origin,
     seen,
+    get closedHangSockets() {
+      return closedHangSockets;
+    },
     behaviour,
     forgetSessions: () => sessions.clear(),
     stop: () =>
