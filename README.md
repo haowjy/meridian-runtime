@@ -1,13 +1,13 @@
 # @meridian-flow/runtime
 
 What an AI product needs to run language models, as one npm package. Meridian Flow built it and is
-its first user. Today it holds the model gateway; each part is its own subpath entry.
+its first user. Each part is its own subpath entry.
 
 ```sh
 npm install @meridian-flow/runtime
 ```
 
-Node 20 or newer, ESM only.
+Node 22 or newer, ESM only.
 
 ## Entries
 
@@ -21,6 +21,12 @@ Node 20 or newer, ESM only.
 | `@meridian-flow/runtime/script`              | The script port: JavaScript a model wrote, run once with host functions, returning one JSON value. No Node built-ins.                                                      |
 | `@meridian-flow/runtime/script/quickjs`      | `createQuickJsRunner`: runs a script in QuickJS compiled to WebAssembly, in a worker thread (Node 22 or newer).                                                            |
 | `@meridian-flow/runtime/script/testing`      | The conformance suite every script runner passes, and a scripted fake runner (needs `vitest`).                                                                             |
+| `@meridian-flow/runtime/web`                 | Search and page-reading contracts, provider errors and attempt records. No Node built-ins.                                                                                 |
+| `@meridian-flow/runtime/web/chain`           | Run ordered providers with per-provider cooldowns. No Node built-ins.                                                                                                      |
+| `@meridian-flow/runtime/web/public-fetch`    | Fetch public URLs with DNS and redirect checks. Needs Node.                                                                                                                |
+| `@meridian-flow/runtime/web/search`          | Search through TinySearch, DeepSeek, Parallel or Exa.                                                                                                                      |
+| `@meridian-flow/runtime/web/read`            | Read HTML or Markdown, download PDFs and raster images, or fall back to TinyFetch, Exa Contents or Parallel Extract. Needs Node.                                           |
+| `@meridian-flow/runtime/web/testing`         | Fake search providers, fetch providers and readers. No Node built-ins.                                                                                                     |
 
 The package reads no environment variable: keys, URLs and policy come in through config or the call.
 
@@ -73,5 +79,27 @@ for await (const event of gateway.stream({
 `auth` is keyed by provider id and replaces that provider's own credential for this call only.
 Instead of `{ apiKey }`, a credential can be `{ accessToken }`, a function that returns a token
 and its expiry.
+
+## Web search and reading
+
+Pass providers in priority order. Empty search results are successful; rate limits and provider
+failures can move a request to the next provider.
+
+```ts
+import { createSearchChain, createExaSearchProvider } from "@meridian-flow/runtime/web/search";
+import { createWebReader } from "@meridian-flow/runtime/web/read";
+
+const { search } = createSearchChain([createExaSearchProvider({ apiKey: "key-from-your-host" })]);
+const reader = createWebReader();
+
+const result = await search({ query: "Ada Lovelace letters", count: 3 });
+if (result.kind === "found" && result.results[0]) {
+  const page = await reader.read(result.results[0].url);
+  if (page.kind === "page") console.log(page.markdown);
+}
+```
+
+The reader checks robots.txt by default. It reads directly unless you supply hosted fallbacks,
+which receive the URL only for a bot check, an empty extract, or HTTP 403.
 
 Licensed under [Apache-2.0](LICENSE).

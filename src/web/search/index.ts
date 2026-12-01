@@ -1,0 +1,28 @@
+import { CooldownTracker, runFallbackChain } from "../chain.js";
+import type { ChainOptions, SearchOutcome, SearchProvider, SearchRequest } from "../index.js";
+
+export type { ProviderHttpOptions as SearchProviderOptions } from "../provider-http.js";
+export { createDeepSeekSearchProvider } from "./deepseek.js";
+export { createExaSearchProvider } from "./exa.js";
+export { createParallelSearchProvider } from "./parallel.js";
+export { createTinySearchProvider } from "./tinysearch.js";
+
+export function createSearchChain(providers: readonly SearchProvider[], opts: ChainOptions = {}) {
+  const cooldowns = new CooldownTracker(opts.now);
+  return {
+    async search(request: SearchRequest, signal?: AbortSignal): Promise<SearchOutcome> {
+      const outcome = await runFallbackChain(
+        providers,
+        (provider, signal) => provider.search(request, signal),
+        {
+          ...opts,
+          cooldowns,
+          signal,
+        },
+      );
+      if (outcome.kind === "unavailable") return outcome;
+      const { kind, value: results, provider, attempts } = outcome;
+      return { kind, results, provider, attempts };
+    },
+  };
+}
