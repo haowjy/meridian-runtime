@@ -1,7 +1,7 @@
 {
   "name": "@meridian-flow/runtime",
   "version": "0.8.1",
-  "description": "What an AI product needs to run models: a provider-neutral streaming model gateway (Anthropic, OpenAI, Gemini, OpenAI-compatible) with retry, deadlines and usage normalization, and an MCP client.",
+  "description": "What an AI product needs to run models: a model gateway, MCP client, script runner, and provider-swappable web search and reading.",
   "keywords": [
     "llm",
     "ai",
@@ -64,13 +64,40 @@
     "./script/testing": {
       "types": "./dist/script/testing/index.d.ts",
       "default": "./dist/script/testing/index.js"
+    },
+    "./web": {
+      "types": "./dist/web/index.d.ts",
+      "default": "./dist/web/index.js"
+    },
+    "./web/chain": {
+      "types": "./dist/web/chain.d.ts",
+      "default": "./dist/web/chain.js"
+    },
+    "./web/public-fetch": {
+      "types": "./dist/web/public-fetch.d.ts",
+      "default": "./dist/web/public-fetch.js"
+    },
+    "./web/search": {
+      "types": "./dist/web/search/index.d.ts",
+      "default": "./dist/web/search/index.js"
+    },
+    "./web/read": {
+      "types": "./dist/web/read/index.d.ts",
+      "default": "./dist/web/read/index.js"
+    },
+    "./web/testing": {
+      "types": "./dist/web/testing.d.ts",
+      "default": "./dist/web/testing.js"
     }
   },
   "meridianRuntime": {
     "nodeFreeEntries": [
       "./gateway",
       "./gateway/shapes",
-      "./script"
+      "./script",
+      "./web",
+      "./web/chain",
+      "./web/testing"
     ]
   },
   "scripts": {
@@ -89,9 +116,19 @@
     "@google/genai": "^3.3.0",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@modelcontextprotocol/client": "^2.4.0",
+    "@mozilla/readability": "^0.6.0",
     "jsonrepair": "^3.15.0",
+    "linkedom": "^0.18.15",
     "openai": "^7.57.0",
     "quickjs-emscripten-core": "0.32.0",
+    "rehype-parse": "^9.0.1",
+    "rehype-remark": "^10.0.1",
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
+    "remark-stringify": "^11.0.0",
+    "undici": "^7.30.2",
+    "unified": "^11.0.5",
+    "unist-util-visit": "^5.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

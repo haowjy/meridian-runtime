@@ -1,0 +1,43 @@
+import { z } from "zod";
+import type { SearchRequest, SearchResult } from "../index.js";
+
+const minutes = { day: 1440, week: 10080, month: 43200, year: 525600 } as const;
+
+export function recencyMinutes(recency: NonNullable<SearchRequest["recency"]>): number {
+  return minutes[recency];
+}
+
+export function recencyDate(recency: NonNullable<SearchRequest["recency"]>): string {
+  return new Date(Date.now() - recencyMinutes(recency) * 60_000).toISOString();
+}
+
+const string = z.string().nullish();
+export const result = z.object({
+  title: string,
+  url: z.string(),
+  author: string,
+});
+
+export function decodeResults<Schema extends z.ZodType>(
+  schema: Schema,
+  map: (item: z.output<Schema>) => SearchResult,
+): (json: unknown) => SearchResult[] {
+  const payload = z.object({ results: z.array(schema) });
+  return (json) => payload.parse(json).results.map(map);
+}
+
+export const snippetResults = decodeResults(
+  result.extend({
+    snippet: string,
+    date: string,
+    site_name: string,
+  }),
+  (item) => ({
+    title: item.title ?? item.url,
+    url: item.url,
+    snippet: item.snippet ?? "",
+    published: item.date ?? undefined,
+    author: item.author ?? undefined,
+    siteName: item.site_name ?? undefined,
+  }),
+);
