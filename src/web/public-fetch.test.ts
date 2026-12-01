@@ -22,7 +22,7 @@ afterEach(() => dispatcher.assertNoPendingInterceptors());
 afterAll(() => dispatcher.close());
 
 describe("public transport", () => {
-  it("only accepts public IPv4, IPv6 and IPv4-mapped IPv6", () => {
+  it("only accepts public IPv4 and global IPv6 addresses", () => {
     const addresses = [
       "0.0.0.1",
       "10.0.0.3",
@@ -49,10 +49,12 @@ describe("public transport", () => {
       "3fff::1",
       "::ffff:127.0.0.1",
       "::ffff:a9fe:a9fe",
+      "::ffff:8.8.8.8",
+      "::FFFF:808:808",
       "not-an-address",
     ];
     expect(addresses.filter(isPublicAddress)).toEqual([]);
-    const publicAddresses = ["8.8.8.8", "2606:4700:4700::1111", "::ffff:8.8.8.8", "::FFFF:808:808"];
+    const publicAddresses = ["8.8.8.8", "2606:4700:4700::1111"];
     expect(publicAddresses.filter(isPublicAddress)).toEqual(publicAddresses);
   });
 

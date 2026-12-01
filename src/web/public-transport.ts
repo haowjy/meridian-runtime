@@ -31,9 +31,6 @@ ipv4Special("224.0.0.0", 3);
 const IPV6_GLOBAL = new BlockList();
 IPV6_GLOBAL.addSubnet("2000::", 3, "ipv6");
 
-const IPV6_MAPPED = new BlockList();
-IPV6_MAPPED.addSubnet("::ffff:0:0", 96, "ipv6");
-
 const IPV6_SPECIAL = new BlockList();
 const ipv6Special = (network: string, prefix: number) =>
   IPV6_SPECIAL.addSubnet(network, prefix, "ipv6");
@@ -46,7 +43,6 @@ export function isPublicAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) return !IPV4_SPECIAL.check(address, "ipv4");
   if (family === 6 && !address.includes("%")) {
-    if (IPV6_MAPPED.check(address, "ipv6")) return !IPV4_SPECIAL.check(address, "ipv6");
     return IPV6_GLOBAL.check(address, "ipv6") && !IPV6_SPECIAL.check(address, "ipv6");
   }
   return false;
