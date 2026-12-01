@@ -62,7 +62,22 @@ it("keeps headings and GFM tables, resolves links and images, and omits comments
 it.each([
   ["text/html; charset=gbk", "<p>", [0xc4, 0xe3, 0xba, 0xc3], "</p>", "你好"],
   ["text/html", '<meta charset="gbk"><p>', [0xc4, 0xe3, 0xba, 0xc3], "</p>", "你好"],
+  [
+    "text/html; charset=x-bogus",
+    '<meta charset="gbk"><p>',
+    [0xc4, 0xe3, 0xba, 0xc3],
+    "</p>",
+    "你好",
+  ],
   ["text/plain; charset=iso-8859-1", "caf", [0xe9], "", "café"],
+  [
+    "text/html; charset=iso-8859-1",
+    "",
+    [0xef, 0xbb, 0xbf, 0x3c, 0x70, 0x3e, 0x63, 0x61, 0x66, 0xc3, 0xa9, 0x3c, 0x2f, 0x70, 0x3e],
+    "",
+    "café",
+  ],
+  ["text/html", '<meta charset="utf-16"><p>Hello world</p>', [], "", "Hello world"],
 ] as const)("decodes %s in the page text", async (contentType, start, encoded, end, markdown) => {
   const bytes = Buffer.concat([Buffer.from(start), Buffer.from(encoded), Buffer.from(end)]);
   dispatcher

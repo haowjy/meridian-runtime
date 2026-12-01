@@ -90,15 +90,25 @@ function metaCharset(prefix: Uint8Array): string | undefined {
   }
 }
 
-export function decodeText(bytes: Uint8Array, charset?: string): string {
-  let decoder: TextDecoder;
+function recognizedCharset(label?: string): string | undefined {
+  if (!label) return;
   try {
-    decoder = new TextDecoder(charset);
+    return new TextDecoder(label).encoding;
   } catch (error) {
     if (!(error instanceof RangeError)) throw error;
-    decoder = new TextDecoder("utf-8");
   }
-  return decoder.decode(bytes);
+}
+
+function normalizeMetaCharset(label?: string): string | undefined {
+  const encoding = recognizedCharset(label);
+  if (!encoding) return;
+  if (encoding === "utf-16le" || encoding === "utf-16be") return "utf-8";
+  if (encoding === "x-user-defined") return "windows-1252";
+  return encoding;
+}
+
+export function decodeText(bytes: Uint8Array, charset?: string): string {
+  return new TextDecoder(recognizedCharset(charset) ?? "utf-8").decode(bytes);
 }
 
 function rasterOrPdf(bytes: Uint8Array): string | undefined {
@@ -156,18 +166,19 @@ function sniffMedia(prefix: Uint8Array, contentType: string, charset?: string): 
 export async function readMedia(response: Response) {
   const declared = parseMediaType(response.headers.get("content-type"));
   const contentType = declared?.essence ?? "";
-  const headerCharset = declared?.params.get("charset") ?? undefined;
+  const headerCharset = recognizedCharset(declared?.params.get("charset") ?? undefined);
   const bytes = await readBytes(response, (prefix) =>
-    sniffMedia(prefix, contentType, headerCharset ?? bomCharset(prefix)).kind === "file"
+    sniffMedia(prefix, contentType, bomCharset(prefix) ?? headerCharset).kind === "file"
       ? FILE_LIMIT
       : TEXT_LIMIT,
   );
   const prefix = bytes.subarray(0, SNIFF_BYTES);
-  const charset = headerCharset ?? bomCharset(prefix);
+  const charset = bomCharset(prefix) ?? headerCharset;
   const media = sniffMedia(prefix, contentType, charset);
   return {
     ...media,
     bytes,
-    charset: charset ?? (media.kind === "html" ? metaCharset(prefix) : undefined),
+    charset:
+      charset ?? (media.kind === "html" ? normalizeMetaCharset(metaCharset(prefix)) : undefined),
   };
 }

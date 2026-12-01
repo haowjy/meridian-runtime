@@ -19,9 +19,9 @@ Direct requests check robots rules per origin, including redirected destinations
 hop enters a per-host FIFO queue. The fetch timeout starts after admission and covers
 the response body. The slot is released before HTML extraction, which runs in a separate
 worker with its own deadline. PDF and raster signatures take precedence over the declared
-type. Streamed body limits apply before conversion. Text uses the charset in
-`Content-Type`, then a byte-order mark, then an HTML charset declaration in the first
-1 KiB. If no charset is found or the label is unknown, the reader uses UTF-8.
+type. Streamed body limits apply before conversion. Text uses a byte-order mark first, then a recognised `Content-Type` charset, then an HTML
+charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x-user-defined`
+to windows-1252). If no recognised charset is found, the reader uses UTF-8.
 
 Hosted providers are called only for a direct bot check, empty extract, or HTTP 403.
 Robots refusals, invalid or unreachable addresses, missing pages, unsupported types and
