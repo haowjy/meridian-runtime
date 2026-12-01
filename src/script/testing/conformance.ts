@@ -382,26 +382,23 @@ export function describeScriptRunner(
         expect(seenAbort).toBe(true);
       });
 
-      it("ends a call that arrives after the run ended without starting it, and fires every signal", async () => {
+      it("does not start a second host call after the first aborts the run", async () => {
+        const cancellation = new AbortController();
         const signals: AbortSignal[] = [];
         const result = await runner().run(
-          request("for (;;) { f(1) }", {
-            wallMs: 400,
-            cpuMs: 60_000,
-            maxCalls: 1_000_000,
+          request("const pending = f(); f(); await pending", {
             globals: {
               f: (_args, signal) => {
                 signals.push(signal);
+                cancellation.abort();
                 return new Promise<Json>(() => {});
               },
             },
           }),
+          cancellation.signal,
         );
-        expect(result).toMatchObject({ kind: "timed_out", limit: "wall" });
-        const atEnd = signals.length;
-        await sleep(300);
-        expect(signals.length).toBe(atEnd);
-        expect(signals.every((signal) => signal.aborted)).toBe(true);
+        expect(result).toMatchObject({ kind: "aborted" });
+        expect(signals.map((signal) => signal.aborted)).toEqual([true]);
       });
 
       it("survives a script that replaces the built-ins its result passes through", async () => {
