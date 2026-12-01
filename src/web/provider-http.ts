@@ -10,7 +10,9 @@ export interface ProviderHttpOptions {
 
 function retryAfter(value: string | null): number | undefined {
   if (value === null) return;
-  const ms = /^\d+$/.test(value) ? Number(value) * 1_000 : Date.parse(value) - Date.now();
+  const ms = /^\d+(?:\.\d+)?$/.test(value)
+    ? Math.ceil(Number(value) * 1_000)
+    : Date.parse(value) - Date.now();
   if (Number.isFinite(ms)) return Math.max(0, ms);
 }
 

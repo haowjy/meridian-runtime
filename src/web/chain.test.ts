@@ -107,6 +107,21 @@ describe("fallback chain", () => {
     });
   });
 
+  it("falls back when a provider aborts without the caller canceling", async () => {
+    const { search } = chain(async () => {
+      throw new DOMException("Provider aborted its own request", "AbortError");
+    });
+    expect(await search({ query: "test" }, new AbortController().signal)).toMatchObject({
+      kind: "found",
+      provider: "second",
+      results: [result],
+      attempts: [
+        { provider: "first", outcome: "error", errorKind: "transient" },
+        { provider: "second", outcome: "success" },
+      ],
+    });
+  });
+
   it("stops for an already aborted signal and interrupts an in-flight provider", async () => {
     const controller = new AbortController();
     const { search } = chain(async () => new Promise(() => {}));

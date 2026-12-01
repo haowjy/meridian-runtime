@@ -59,6 +59,19 @@ it("keeps headings and GFM tables, resolves links and images, and omits comments
   expect(result.markdown).not.toContain("secret comment");
 });
 
+it.each([
+  ["text/html; charset=gbk", "<p>", [0xc4, 0xe3, 0xba, 0xc3], "</p>", "你好"],
+  ["text/html", '<meta charset="gbk"><p>', [0xc4, 0xe3, 0xba, 0xc3], "</p>", "你好"],
+  ["text/plain; charset=iso-8859-1", "caf", [0xe9], "", "café"],
+] as const)("decodes %s in the page text", async (contentType, start, encoded, end, markdown) => {
+  const bytes = Buffer.concat([Buffer.from(start), Buffer.from(encoded), Buffer.from(end)]);
+  dispatcher
+    .get(origin)
+    .intercept({ path: "/encoded" })
+    .reply(200, bytes, { headers: { "content-type": contentType } });
+  expect(await noRobots().read(`${origin}/encoded`)).toMatchObject({ kind: "page", markdown });
+});
+
 it("prefers the main article when it has enough text and supports a whole-page view", async () => {
   const prose =
     "An archive records the correspondence between Ada Lovelace and her collaborators. ".repeat(15);

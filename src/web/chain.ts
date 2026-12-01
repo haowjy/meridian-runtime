@@ -103,7 +103,7 @@ export async function runFallbackChain<T, P extends { readonly id: string }>(
 }
 
 export function providerError(cause: unknown, signal?: AbortSignal): WebProviderError {
-  if (signal?.aborted || (cause instanceof Error && cause.name === "AbortError")) {
+  if (signal?.aborted) {
     return new WebProviderError("aborted", "Request aborted");
   }
   if (cause instanceof WebProviderError) return cause;

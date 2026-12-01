@@ -5,7 +5,7 @@ import {
   type PublicFetchPolicy,
   walkPublicRedirects,
 } from "../public-transport.js";
-import { BodyTooLargeError, readBytes, readMedia } from "./body.js";
+import { BodyTooLargeError, decodeText, readBytes, readMedia } from "./body.js";
 import { extractInWorker } from "./extract-in-worker.js";
 import { markdownAddresses, parseUrl } from "./markdown.js";
 import { HostQueue } from "./queue.js";
@@ -170,12 +170,12 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
       if (outcome.kind === "forbidden")
         return { kind: "refused", reason: "http", finalUrl, attempts };
       if (outcome.kind !== "body") return { kind: outcome.kind, finalUrl, attempts };
-      const { kind, mediaType, bytes } = outcome.body;
+      const { kind, mediaType, bytes, charset } = outcome.body;
       if (kind === "file")
         return { kind, mediaType, bytes, finalUrl, filename: filenameFor(target), attempts };
       if (kind === "unsupported") return { kind, mediaType, finalUrl, attempts };
 
-      const text = new TextDecoder().decode(bytes);
+      const text = decodeText(bytes, charset);
       if (kind === "html") {
         if (isChallenge(text)) return { kind: "bot_check", finalUrl, attempts };
         const page = await extractInWorker(

@@ -1,3 +1,4 @@
+import { MIMEType } from "node:util";
 import type { Response } from "undici";
 
 export const TEXT_LIMIT = 10 * 1024 * 1024;
@@ -51,6 +52,55 @@ export async function readBytes(
 
 type Media = { kind: "file" | "html" | "markdown" | "text" | "unsupported"; mediaType: string };
 
+function parseMediaType(value?: string | null): MIMEType | undefined {
+  if (!value) return;
+  try {
+    return new MIMEType(value);
+  } catch (error) {
+    if (!(error instanceof TypeError)) throw error;
+  }
+}
+
+function bomCharset(bytes: Uint8Array): string | undefined {
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return "utf-8";
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
+}
+
+function metaCharset(prefix: Uint8Array): string | undefined {
+  // HTML declaration syntax is ASCII, so inspect it before decoding the page.
+  const ascii = String.fromCharCode(...prefix);
+  const tags = /<!--[\s\S]*?(?:-->|$)|<([a-z][\w:-]*)(?=[\s/>])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi;
+  for (const [, name, attrs] of ascii.matchAll(tags)) {
+    if (name?.toLowerCase() !== "meta") continue;
+    const attributes = new Map<string, string>();
+    const attr = /([^\s=/"'<>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    for (const [, key, doubleQuoted, singleQuoted, unquoted] of attrs.matchAll(attr)) {
+      const lower = key.toLowerCase();
+      if (!attributes.has(lower)) {
+        attributes.set(lower, doubleQuoted ?? singleQuoted ?? unquoted ?? "");
+      }
+    }
+    const charset = attributes.get("charset");
+    if (charset) return charset;
+    if (attributes.get("http-equiv")?.toLowerCase() === "content-type") {
+      const declared = parseMediaType(attributes.get("content"))?.params.get("charset");
+      if (declared) return declared;
+    }
+  }
+}
+
+export function decodeText(bytes: Uint8Array, charset?: string): string {
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(charset);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    decoder = new TextDecoder("utf-8");
+  }
+  return decoder.decode(bytes);
+}
+
 function rasterOrPdf(bytes: Uint8Array): string | undefined {
   const prefix = (...signature: number[]) => signature.every((byte, i) => bytes[i] === byte);
   const ascii = (offset: number, length: number) =>
@@ -75,13 +125,14 @@ function rasterOrPdf(bytes: Uint8Array): string | undefined {
   }
 }
 
-export function sniffMedia(prefix: Uint8Array, contentType: string): Media {
+function sniffMedia(prefix: Uint8Array, contentType: string, charset?: string): Media {
   const binary = rasterOrPdf(prefix);
   if (binary) return { kind: "file", mediaType: binary };
 
-  const text = new TextDecoder()
-    .decode(prefix)
-    .replace(/^\s*(?:(?:<\?xml[^>]*\?>|<!--[\s\S]*?-->)\s*)*/i, "");
+  const text = decodeText(prefix, charset).replace(
+    /^\s*(?:(?:<\?xml[^>]*\?>|<!--[\s\S]*?-->)\s*)*/i,
+    "",
+  );
   if (contentType === "image/svg+xml" || /^<svg[\s/>]/i.test(text)) {
     return { kind: "unsupported", mediaType: "image/svg+xml" };
   }
@@ -89,7 +140,7 @@ export function sniffMedia(prefix: Uint8Array, contentType: string): Media {
   if (
     contentType === "text/html" ||
     contentType === "application/xhtml+xml" ||
-    /^(?:<!doctype\s+html\b|<(?:html|head|body|title|main|article|div)[\s/>])/i.test(text)
+    /^(?:<!doctype\s+html\b|<(?:html|head|body|title|meta|main|article|div)[\s/>])/i.test(text)
   ) {
     return { kind: "html", mediaType: "text/html" };
   }
@@ -103,10 +154,20 @@ export function sniffMedia(prefix: Uint8Array, contentType: string): Media {
 }
 
 export async function readMedia(response: Response) {
-  const contentType =
-    response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
+  const declared = parseMediaType(response.headers.get("content-type"));
+  const contentType = declared?.essence ?? "";
+  const headerCharset = declared?.params.get("charset") ?? undefined;
   const bytes = await readBytes(response, (prefix) =>
-    sniffMedia(prefix, contentType).kind === "file" ? FILE_LIMIT : TEXT_LIMIT,
+    sniffMedia(prefix, contentType, headerCharset ?? bomCharset(prefix)).kind === "file"
+      ? FILE_LIMIT
+      : TEXT_LIMIT,
   );
-  return { ...sniffMedia(bytes.subarray(0, SNIFF_BYTES), contentType), bytes };
+  const prefix = bytes.subarray(0, SNIFF_BYTES);
+  const charset = headerCharset ?? bomCharset(prefix);
+  const media = sniffMedia(prefix, contentType, charset);
+  return {
+    ...media,
+    bytes,
+    charset: charset ?? (media.kind === "html" ? metaCharset(prefix) : undefined),
+  };
 }
