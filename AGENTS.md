@@ -64,15 +64,29 @@ At least one PR since the last tag must not be `skip`. A stable release after ca
 (`release:patch` on top of `0.1.1-rc.2`) is `0.1.1`, and its entry covers everything since the last
 stable release. Two PRs merged close together share one release.
 
-**Which label, while the version is below 1.0.** A change that breaks a caller (a removed or
-renamed export, field or option, or changed behavior a caller relies on) is `release:minor`.
-Everything compatible, additions included, is `release:patch`, which `^0.x.y` consumers pick up
-on their own. Gather breaking changes into one minor release instead of releasing minors one
-after another: merge them into one branch off `main`, then send that branch to `main` as one
-`release:minor` PR whose `## Changelog` covers all of them. Never hold a breaking change back
-with `release:skip`: a skipped PR adds nothing to the bump, so the next `release:patch` would ship
-the break as a patch. `release:major` (1.0.0) is a promise that the API is stable; it is Jimmy's
-call.
+**Which label.** The bump tracks breakage, not size: a change that breaks nothing is
+`release:patch`, however much it adds. `release:minor` (or `release:major`) is for a change that
+breaks a caller: a removed or renamed export, field or option, or behavior a caller relies on.
+While the version is below 1.0, a break is a minor.
+
+**Minor and major releases collect on a release branch.** A merged `release:minor` PR forces that
+bump on whatever releases next, so a breaking change never reaches `main` on its own:
+
+1. Its parts land on `release/v<X>.<Y>.0` (for a major, `release/v<X>.0.0`), created from `main`,
+   even when there is only one part. Every other breaking change made before it ships joins the
+   same branch, so consumers get one release with one set of upgrade notes.
+2. Part PRs target the release branch. Merging them releases nothing, so they need no label; the
+   lead merges each once it passes its own review and CI. Copy each part's `## Changelog` into
+   the release PR: only PRs merged to `main` reach the changelog.
+3. The release PR (release branch to `main`) carries the `release:minor` label, the combined
+   changelog with `### Upgrade notes`, and the review of the whole change. Open it as a draft once
+   the first part has merged, and keep it a draft until Jimmy says the set of parts is complete;
+   never decide on your own that your part was the last. Then run the full check, mark it ready
+   and merge it.
+
+Compatible changes keep merging to `main` and releasing as patches meanwhile. Never hold a break
+back with `release:skip` instead: a skipped PR adds nothing to the bump, so the next patch would
+ship the break as a patch.
 
 **What the workflow does.** `.github/workflows/release.yml` runs `tools/release.mjs` on the current
 `main`, not on the pushed commit:
