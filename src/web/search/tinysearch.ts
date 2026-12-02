@@ -11,6 +11,10 @@ import {
 } from "./results.js";
 
 export interface TinySearchProviderOptions extends ProviderHttpOptions {
+  /**
+   * `"research_paper"` searches TinyFish's paper index. That mode takes no date filter finer
+   * than a publication year, so `recency` becomes "published in or after the cutoff's year".
+   */
   domainType?: "web" | "research_paper";
 }
 
@@ -18,7 +22,7 @@ const paperResults = decodeResults(
   snippetResult.extend({
     authors: z.array(z.string()).nullish(),
     venue: z.string().nullish(),
-    year: z.int().nullish(),
+    year: z.number().nullish(),
     cited_by_count: z.number().nullish(),
     pdf_url: z.string().nullish(),
   }),

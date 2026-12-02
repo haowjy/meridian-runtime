@@ -101,10 +101,11 @@ if (result.kind === "found" && result.results[0]) {
 
 Exa defaults to `type: "auto"`; pass `type: "lite"` to use Exa's Lite search. TinySearch defaults
 to `domainType: "web"`; pass `domainType: "research_paper"` to search papers. TinySearch paper
-search applies recency by publication year, starting with the UTC year of the cutoff.
+search applies recency by publication year, starting with the UTC year of the cutoff, so
+`"day"` there means papers from this calendar year.
 
 Each search result has `title`, `url` and `snippet`, with optional `published`, `authors`
-(an array of names) and `siteName`. Paper results can also include `venue`, `citations` and
+(each entry the provider's author string as given) and `siteName`. Paper results can also include `venue`, `citations` and
 `pdfUrl`; for these results `published` can be a year string such as `"2010"`.
 
 The reader checks robots.txt by default. It reads directly unless you supply hosted fallbacks,

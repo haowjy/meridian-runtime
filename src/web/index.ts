@@ -10,6 +10,7 @@ export interface SearchResult {
   url: string;
   snippet: string;
   published?: string;
+  /** Each entry is the provider's author string as given; it may hold several names. */
   authors?: string[];
   siteName?: string;
   venue?: string;
