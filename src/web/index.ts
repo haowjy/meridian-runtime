@@ -10,8 +10,12 @@ export interface SearchResult {
   url: string;
   snippet: string;
   published?: string;
-  author?: string;
+  /** Each entry is the provider's author string as given; it may hold several names. */
+  authors?: string[];
   siteName?: string;
+  venue?: string;
+  citations?: number;
+  pdfUrl?: string;
 }
 
 export type SearchOutcome = (

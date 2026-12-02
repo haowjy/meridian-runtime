@@ -97,6 +97,7 @@
       "./script",
       "./web",
       "./web/chain",
+      "./web/search",
       "./web/testing"
     ]
   },

@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { SearchProvider } from "./index.js";
 import {
   createDeepSeekSearchProvider,
@@ -36,7 +36,7 @@ function mocked(
 it("maps TinySearch query parameters and results", async () => {
   const provider = createTinySearchProvider({
     apiKey,
-    fetch: mocked(row, (url, headers, body) => {
+    fetch: mocked({ ...row, author: "Ada" }, (url, headers, body) => {
       expect(url.origin).toBe("https://api.search.tinyfish.ai");
       expect(Object.fromEntries(url.searchParams)).toEqual({
         query: "story",
@@ -47,9 +47,55 @@ it("maps TinySearch query parameters and results", async () => {
       expect(body).toBeUndefined();
     }),
   });
-  expect(await provider.search(request)).toMatchObject([
-    { ...common, snippet: row.snippet, published: row.date, siteName: row.site_name },
+  expect(await provider.search(request)).toEqual([
+    {
+      ...common,
+      snippet: row.snippet,
+      published: row.date,
+      authors: ["Ada"],
+      siteName: row.site_name,
+    },
   ]);
+});
+
+it("uses the UTC cutoff year and maps TinySearch paper metadata", async () => {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-08T00:00:00+01:00"));
+  try {
+    const paper = {
+      ...row,
+      authors: ["Ada Lovelace", "Mary Somerville"],
+      venue: "Journal of Examples",
+      year: 2026,
+      cited_by_count: 0,
+      pdf_url: "https://example.org/story.pdf",
+    };
+    const provider = createTinySearchProvider({
+      apiKey,
+      domainType: "research_paper",
+      fetch: mocked(paper, (url) => {
+        expect(Object.fromEntries(url.searchParams)).toEqual({
+          query: "story",
+          include_domains: "example.org",
+          domain_type: "research_paper",
+          pub_year_min: "2025",
+        });
+      }),
+    });
+    expect(await provider.search(request)).toMatchObject([
+      {
+        ...common,
+        snippet: paper.snippet,
+        siteName: paper.site_name,
+        authors: paper.authors,
+        venue: paper.venue,
+        published: "2026",
+        citations: 0,
+        pdfUrl: paper.pdf_url,
+      },
+    ]);
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("maps DeepSeek site and date operators, count, and results", async () => {
@@ -94,16 +140,17 @@ it("maps Parallel source policy, excerpts and publication date", async () => {
   ]);
 });
 
-it("maps Exa domain, date, highlights and author", async () => {
+it.each([undefined, "lite"] as const)("maps Exa options and results (type %s)", async (type) => {
   const provider = createExaSearchProvider({
     apiKey,
+    type,
     fetch: mocked(
       {
         ...common,
         highlights: ["one"],
         text: "not the highlight",
         publishedDate: row.date,
-        author: "Ada",
+        author: "Lovelace, Ada",
       },
       (url, headers, body) => {
         expect(url.href).toBe("https://api.exa.ai/search");
@@ -111,7 +158,7 @@ it("maps Exa domain, date, highlights and author", async () => {
         expect(body).toEqual({
           query: "story",
           numResults: 2,
-          type: "auto",
+          type: type ?? "auto",
           includeDomains: ["example.org"],
           startPublishedDate: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
           contents: { highlights: true },
@@ -119,9 +166,28 @@ it("maps Exa domain, date, highlights and author", async () => {
       },
     ),
   });
-  expect(await provider.search(request)).toMatchObject([
-    { ...common, snippet: "one", published: row.date, author: "Ada" },
+  expect(await provider.search(request)).toEqual([
+    { ...common, snippet: "one", published: row.date, authors: ["Lovelace, Ada"] },
   ]);
+});
+
+it.each(["302", "opaqueredirect"])("rejects redirect responses (%s) as transient", async (kind) => {
+  const body = new ReadableStream();
+  const response =
+    kind === "302"
+      ? new Response(body, { status: 302, headers: { Location: "https://example.org/redirect" } })
+      : Object.defineProperty(Response.error(), "type", { value: "opaqueredirect" });
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => response);
+  const provider = createExaSearchProvider({ apiKey, fetch });
+  await expect(provider.search(request)).rejects.toMatchObject({
+    name: "WebProviderError",
+    kind: "transient",
+  });
+  expect(fetch).toHaveBeenCalledWith(
+    expect.any(URL),
+    expect.objectContaining({ redirect: "manual" }),
+  );
+  if (kind === "302") expect(response.bodyUsed).toBe(true);
 });
 
 it.each([

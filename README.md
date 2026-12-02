@@ -24,7 +24,7 @@ Node 22 or newer, ESM only.
 | `@meridian-flow/runtime/web`                 | Search and page-reading contracts, provider errors and attempt records. No Node built-ins.                                                                                 |
 | `@meridian-flow/runtime/web/chain`           | Run ordered providers with per-provider cooldowns. No Node built-ins.                                                                                                      |
 | `@meridian-flow/runtime/web/public-fetch`    | Fetch public URLs with DNS and redirect checks. Needs Node.                                                                                                                |
-| `@meridian-flow/runtime/web/search`          | Search through TinySearch, DeepSeek, Parallel or Exa.                                                                                                                      |
+| `@meridian-flow/runtime/web/search`          | Search through TinySearch, DeepSeek, Parallel or Exa. No Node built-ins.                                                                                                   |
 | `@meridian-flow/runtime/web/read`            | Read HTML or Markdown, download PDFs and raster images, or fall back to TinyFetch, Exa Contents or Parallel Extract. Needs Node.                                           |
 | `@meridian-flow/runtime/web/testing`         | Fake search providers, fetch providers and readers. No Node built-ins.                                                                                                     |
 
@@ -98,6 +98,15 @@ if (result.kind === "found" && result.results[0]) {
   if (page.kind === "page") console.log(page.markdown);
 }
 ```
+
+Exa defaults to `type: "auto"`; pass `type: "lite"` to use Exa's Lite search. TinySearch defaults
+to `domainType: "web"`; pass `domainType: "research_paper"` to search papers. TinySearch paper
+search applies recency by publication year, starting with the UTC year of the cutoff, so
+`"day"` there means papers from this calendar year.
+
+Each search result has `title`, `url` and `snippet`, with optional `published`, `authors`
+(each entry the provider's author string as given) and `siteName`. Paper results can also include `venue`, `citations` and
+`pdfUrl`; for these results `published` can be a year string such as `"2010"`.
 
 The reader checks robots.txt by default. It reads directly unless you supply hosted fallbacks,
 which receive the URL only for a bot check, an empty extract, or HTTP 403.
