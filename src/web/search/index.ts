@@ -1,7 +1,10 @@
 import { CooldownTracker, runFallbackChain } from "../chain.js";
 import type { ChainOptions, SearchOutcome, SearchProvider, SearchRequest } from "../index.js";
 
-export type { ProviderHttpOptions as SearchProviderOptions } from "../provider-http.js";
+export {
+  createProviderClient,
+  type ProviderHttpOptions as SearchProviderOptions,
+} from "../provider-http.js";
 export { createDeepSeekSearchProvider } from "./deepseek.js";
 export { createExaSearchProvider, type ExaSearchProviderOptions } from "./exa.js";
 export { createParallelSearchProvider } from "./parallel.js";

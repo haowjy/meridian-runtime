@@ -25,22 +25,19 @@ export function decodeResults<Schema extends z.ZodType>(
   return (json) => payload.parse(json).results.map(map);
 }
 
-export const snippetResult = result.extend({
-  snippet: string,
-  date: string,
-  author: string,
-  site_name: string,
-});
-
-export function mapSnippetResult(item: z.output<typeof snippetResult>): SearchResult {
-  return {
+export const snippetResults = decodeResults(
+  result.extend({
+    snippet: string,
+    date: string,
+    author: string,
+    site_name: string,
+  }),
+  (item) => ({
     title: item.title ?? item.url,
     url: item.url,
     snippet: item.snippet ?? "",
     published: item.date ?? undefined,
     authors: item.author == null ? undefined : [item.author],
     siteName: item.site_name ?? undefined,
-  };
-}
-
-export const snippetResults = decodeResults(snippetResult, mapSnippetResult);
+  }),
+);
