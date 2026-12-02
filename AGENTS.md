@@ -80,9 +80,9 @@ bump on whatever releases next, so a breaking change never reaches `main` on its
    the release PR: only PRs merged to `main` reach the changelog.
 3. The release PR (release branch to `main`) carries the `release:minor` label, the combined
    changelog with `### Upgrade notes`, and the review of the whole change. Open it as a draft once
-   the first part has merged, and keep it a draft until Jimmy says the set of parts is complete;
-   never decide on your own that your part was the last. Then run the full check, mark it ready
-   and merge it.
+   the first part has merged, and keep it a draft until Jimmy says the release is complete; never
+   decide on your own that your part was the last. Once he says so, run the full check, take the
+   PR out of draft and merge it.
 
 Compatible changes keep merging to `main` and releasing as patches meanwhile. Never hold a break
 back with `release:skip` instead: a skipped PR adds nothing to the bump, so the next patch would
