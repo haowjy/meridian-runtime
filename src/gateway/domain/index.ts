@@ -7,6 +7,14 @@
  */
 
 export {
+  type CompactionPolicy,
+  type CompactionTrigger,
+  hardFitLimitTokens,
+  outputReserveTokens,
+  type ResolveCompactionTriggerInput,
+  resolveCompactionTrigger,
+} from "./compaction-trigger.js";
+export {
   fitMedia,
   inlineMediaBytes,
   type MediaCandidate,
@@ -19,4 +27,13 @@ export {
   placeMedia,
 } from "./media.js";
 export * from "./resolve-call.js";
+export {
+  BYTES_PER_TOKEN,
+  CJK_CODE_POINT_TOKEN_RATES,
+  estimateModelJsonTokens,
+  estimateModelPartTokens,
+  estimateRequestTokens,
+  FILE_PART_TOKEN_ESTIMATE,
+  IMAGE_PART_TOKEN_ESTIMATE,
+} from "./token-estimate.js";
 export * from "./types.js";
