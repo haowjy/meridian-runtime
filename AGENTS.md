@@ -64,6 +64,16 @@ At least one PR since the last tag must not be `skip`. A stable release after ca
 (`release:patch` on top of `0.1.1-rc.2`) is `0.1.1`, and its entry covers everything since the last
 stable release. Two PRs merged close together share one release.
 
+**Which label, while the version is below 1.0.** A change that breaks a caller (a removed or
+renamed export, field or option, or changed behavior a caller relies on) is `release:minor`.
+Everything compatible, additions included, is `release:patch`, which `^0.x.y` consumers pick up
+on their own. Gather breaking changes into one minor release instead of releasing minors one
+after another: merge them into one branch off `main`, then send that branch to `main` as one
+`release:minor` PR whose `## Changelog` covers all of them. Never hold a breaking change back
+with `release:skip`: a skipped PR adds nothing to the bump, so the next `release:patch` would ship
+the break as a patch. `release:major` (1.0.0) is a promise that the API is stable; it is Jimmy's
+call.
+
 **What the workflow does.** `.github/workflows/release.yml` runs `tools/release.mjs` on the current
 `main`, not on the pushed commit:
 
