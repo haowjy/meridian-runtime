@@ -113,11 +113,13 @@ function check() {
         `${specifiers.map((s, i) => `import * as m${i} from "${s}";`).join("\n")}\nexport const entries = [${specifiers.map((_, i) => `m${i}`).join(", ")}];\n`;
       typecheck("all", importAll(entries), ["node"]);
       if (nodeFree.length > 0) typecheck("node-free", importAll(nodeFree), []);
-      const example = readFileSync(join(repo, "README.md"), "utf8").match(
-        /```ts\n([\s\S]*?)```/,
-      )?.[1];
-      if (!example) throw new Error("README.md has no ts example");
-      typecheck("readme-example", example, ["node"]);
+      const examples = [
+        ...readFileSync(join(repo, "README.md"), "utf8").matchAll(/```ts\n([\s\S]*?)```/g),
+      ].map((match) => match[1]);
+      if (examples.length === 0) throw new Error("README.md has no ts example");
+      for (const [i, example] of examples.entries()) {
+        typecheck(`readme-example-${i}`, example, ["node"]);
+      }
 
       for (const entry of entries) {
         run(

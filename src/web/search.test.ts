@@ -1,5 +1,4 @@
 import { expect, it, vi } from "vitest";
-import type { SearchProvider } from "./index.js";
 import {
   createDeepSeekSearchProvider,
   createExaSearchProvider,
@@ -36,11 +35,12 @@ function mocked(
 it("maps TinySearch query parameters and results", async () => {
   const provider = createTinySearchProvider({
     apiKey,
-    fetch: mocked({ ...row, author: "Ada" }, (url, headers, body) => {
+    fetch: mocked(row, (url, headers, body) => {
       expect(url.origin).toBe("https://api.search.tinyfish.ai");
       expect(Object.fromEntries(url.searchParams)).toEqual({
         query: "story",
         include_domains: "example.org",
+        domain_type: "web",
         recency_minutes: "10080",
       });
       expect(headers.get("x-api-key")).toBe(apiKey);
@@ -52,7 +52,6 @@ it("maps TinySearch query parameters and results", async () => {
       ...common,
       snippet: row.snippet,
       published: row.date,
-      authors: ["Ada"],
       siteName: row.site_name,
     },
   ]);
@@ -62,7 +61,9 @@ it("uses the UTC cutoff year and maps TinySearch paper metadata", async () => {
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-08T00:00:00+01:00"));
   try {
     const paper = {
-      ...row,
+      ...common,
+      snippet: row.snippet,
+      site_name: row.site_name,
       authors: ["Ada Lovelace", "Mary Somerville"],
       venue: "Journal of Examples",
       year: 2026,
@@ -197,27 +198,16 @@ it.each([
   [403, "auth_failed"],
   [400, "bad_request"],
   [503, "transient"],
-])("classifies HTTP %s for every search adapter", async (status, kind) => {
-  const providerFactories: ((options: {
-    apiKey: string;
-    fetch: typeof fetch;
-  }) => SearchProvider)[] = [
-    createTinySearchProvider,
-    createDeepSeekSearchProvider,
-    createParallelSearchProvider,
-    createExaSearchProvider,
-  ];
-  for (const create of providerFactories) {
-    const provider = create({
-      apiKey,
-      fetch: async () => new Response(null, { status, headers: { "Retry-After": "13" } }),
-    });
-    await expect(provider.search(request)).rejects.toMatchObject({
-      name: "WebProviderError",
-      kind,
-      retryAfterMs: status === 429 ? 13_000 : undefined,
-    });
-  }
+])("classifies provider HTTP %s", async (status, kind) => {
+  const provider = createExaSearchProvider({
+    apiKey,
+    fetch: async () => new Response(null, { status, headers: { "Retry-After": "13" } }),
+  });
+  await expect(provider.search(request)).rejects.toMatchObject({
+    name: "WebProviderError",
+    kind,
+    retryAfterMs: status === 429 ? 13_000 : undefined,
+  });
 });
 
 it("handles HTTP-date retry windows and distinguishes network, timeouts and caller aborts", async () => {

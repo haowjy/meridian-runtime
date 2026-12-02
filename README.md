@@ -108,6 +108,43 @@ Each search result has `title`, `url` and `snippet`, with optional `published`, 
 (each entry the provider's author string as given) and `siteName`. Paper results can also include `venue`, `citations` and
 `pdfUrl`; for these results `published` can be a year string such as `"2010"`.
 
+For your own search adapter, use `createProviderClient` to share timeouts, redirect refusal and
+HTTP error handling with the built-in adapters. This example assumes a provider that returns
+an array of URL strings:
+
+```ts
+import type { SearchProvider } from "@meridian-flow/runtime/web";
+import {
+  createProviderClient,
+  type SearchProviderOptions,
+} from "@meridian-flow/runtime/web/search";
+
+function createExampleSearch(options: SearchProviderOptions): SearchProvider {
+  const client = createProviderClient(options, "https://search.example.com", {
+    Authorization: `Bearer ${options.apiKey}`,
+  });
+  return {
+    id: "example",
+    search({ query, count }, signal) {
+      return client.json(
+        client.url("/search"),
+        (json) => {
+          if (!Array.isArray(json)) throw new Error("Expected an array of URLs");
+          return json
+            .map((url: unknown) => {
+              if (typeof url !== "string") throw new Error("Expected a URL string");
+              return { title: url, url, snippet: "" };
+            })
+            .slice(0, count);
+        },
+        signal,
+        { query },
+      );
+    },
+  };
+}
+```
+
 The reader checks robots.txt by default. It reads directly unless you supply hosted fallbacks,
 which receive the URL only for a bot check, an empty extract, or HTTP 403.
 
