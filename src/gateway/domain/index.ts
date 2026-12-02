@@ -9,8 +9,6 @@
 export {
   type CompactionPolicy,
   type CompactionTrigger,
-  hardFitLimitTokens,
-  outputReserveTokens,
   type ResolveCompactionTriggerInput,
   resolveCompactionTrigger,
 } from "./compaction-trigger.js";

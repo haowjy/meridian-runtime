@@ -54,9 +54,11 @@ function textTokens(text: string, tokenizer: TokenizerFamily): number {
   let cjkBytes = 0;
   let cjkTokens = 0;
   for (const character of text) {
-    const script = cjkScript(character.codePointAt(0) ?? 0);
+    const point = character.codePointAt(0) ?? 0;
+    const script = cjkScript(point);
     if (script) {
-      cjkBytes += encoder.encode(character).byteLength;
+      // Every CJK code point (>= 0x2e80) encodes to 3 UTF-8 bytes in BMP or 4 bytes above it.
+      cjkBytes += point <= 0xffff ? 3 : 4;
       cjkTokens += rates[script];
     }
   }
@@ -96,11 +98,7 @@ export function estimateModelPartTokens(part: unknown, tokenizer: TokenizerFamil
     return estimateModelJsonTokens(part, tokenizer);
 
   const record = part as Record<string, unknown>;
-  if (record.type === "image") {
-    const { data: _payload, ...withoutPayload } = record;
-    return IMAGE_PART_TOKEN_ESTIMATE + estimateModelJsonTokens(withoutPayload, tokenizer);
-  }
-  if (record.type === "media" && !("ref" in record)) {
+  if (record.type === "media") {
     const { source, ...rest } = record as { source?: object } & Record<string, unknown>;
     const {
       data: _payload,

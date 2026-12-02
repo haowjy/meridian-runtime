@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  hardFitLimitTokens,
-  outputReserveTokens,
-  resolveCompactionTrigger,
-} from "./compaction-trigger.js";
+import { resolveCompactionTrigger } from "./compaction-trigger.js";
 
 const DEFAULT_POLICY = {
   budgetTokens: 400_000,
@@ -12,7 +8,7 @@ const DEFAULT_POLICY = {
 };
 
 describe("compaction-trigger", () => {
-  it("computes warn, compact, and hardFit without double-subtracting output reserve", () => {
+  it("computes warn, compact, hardFit, and outputReserve without double-subtracting output reserve", () => {
     expect(
       resolveCompactionTrigger({
         contextWindow: 1_000_000,
@@ -23,6 +19,7 @@ describe("compaction-trigger", () => {
       warnThresholdTokens: 301_696,
       compactThresholdTokens: 334_464,
       hardFitLimitTokens: 934_464,
+      outputReserveTokens: 65_536,
     });
 
     expect(
@@ -35,12 +32,11 @@ describe("compaction-trigger", () => {
       warnThresholdTokens: 173_696,
       compactThresholdTokens: 206_464,
       hardFitLimitTokens: 206_464,
+      outputReserveTokens: 65_536,
     });
   });
 
   it("clamps small windows cleanly to zero instead of negative values", () => {
-    expect(outputReserveTokens({ maxOutputTokens: 8_192 }, 65_536)).toBe(8_192);
-    expect(hardFitLimitTokens({ contextWindow: 4_000, maxOutputTokens: 8_000 }, 65_536)).toBe(0);
     expect(
       resolveCompactionTrigger({
         contextWindow: 4_000,
@@ -51,6 +47,7 @@ describe("compaction-trigger", () => {
       warnThresholdTokens: 0,
       compactThresholdTokens: 0,
       hardFitLimitTokens: 0,
+      outputReserveTokens: 8_000,
     });
   });
 });
