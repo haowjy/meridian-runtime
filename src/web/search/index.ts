@@ -3,6 +3,7 @@ import type { ChainOptions, SearchOutcome, SearchProvider, SearchRequest } from 
 
 export {
   createProviderClient,
+  type ProviderClient,
   type ProviderHttpOptions as SearchProviderOptions,
 } from "../provider-http.js";
 export { createDeepSeekSearchProvider } from "./deepseek.js";

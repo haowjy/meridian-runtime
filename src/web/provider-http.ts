@@ -16,6 +16,23 @@ function retryAfter(value: string | null): number | undefined {
   if (Number.isFinite(ms)) return Math.max(0, ms);
 }
 
+export interface ProviderClient {
+  /**
+   * Resolves `path` like `new URL(path, base)`: a path starting with `/` replaces any path in
+   * the base URL, so `"/search"` on `https://proxy.example/api/` is `https://proxy.example/search`.
+   */
+  url(path: string): URL;
+  /**
+   * Sends a GET, or a JSON POST when `body` is not undefined. `decode` receives the parsed
+   * response as `unknown`; validate it before returning the adapter's result.
+   * Rejects with `WebProviderError`: `aborted` on caller cancellation, a status-based kind
+   * (including `rate_limited` with `Retry-After` when valid), or `transient` for redirects,
+   * timeouts, network failures and invalid responses. A `WebProviderError` from `decode`
+   * keeps its kind unless the request was canceled or timed out.
+   */
+  json<T>(url: URL, decode: (json: unknown) => T, signal?: AbortSignal, body?: unknown): Promise<T>;
+}
+
 /**
  * Creates a JSON client for a provider API. `options.baseUrl` overrides `baseUrl`.
  * The adapter supplies `auth` headers; use only trusted provider URLs because every request
@@ -25,20 +42,12 @@ export function createProviderClient(
   options: ProviderHttpOptions,
   baseUrl: string,
   auth: Record<string, string>,
-) {
+): ProviderClient {
   const fetch = options.fetch ?? globalThis.fetch;
   const base = new URL(options.baseUrl ?? baseUrl);
   const timeoutMs = options.timeoutMs ?? 15_000;
   return {
-    url: (path: string): URL => new URL(path, base),
-    /**
-     * Sends a GET, or a JSON POST when `body` is not undefined. `decode` receives the parsed
-     * response as `unknown`; validate it before returning the adapter's result.
-     * Rejects with `WebProviderError`: `aborted` on caller cancellation, a status-based kind
-     * (including `rate_limited` with `Retry-After` when valid), or `transient` for redirects,
-     * timeouts, network failures and invalid responses. A `WebProviderError` from `decode`
-     * keeps its kind unless the request was canceled or timed out.
-     */
+    url: (path) => new URL(path, base),
     async json<T>(
       url: URL,
       decode: (json: unknown) => T,
