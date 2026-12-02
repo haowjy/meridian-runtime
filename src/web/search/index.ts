@@ -3,9 +3,9 @@ import type { ChainOptions, SearchOutcome, SearchProvider, SearchRequest } from 
 
 export type { ProviderHttpOptions as SearchProviderOptions } from "../provider-http.js";
 export { createDeepSeekSearchProvider } from "./deepseek.js";
-export { createExaSearchProvider } from "./exa.js";
+export { createExaSearchProvider, type ExaSearchProviderOptions } from "./exa.js";
 export { createParallelSearchProvider } from "./parallel.js";
-export { createTinySearchProvider } from "./tinysearch.js";
+export { createTinySearchProvider, type TinySearchProviderOptions } from "./tinysearch.js";
 
 export function createSearchChain(providers: readonly SearchProvider[], opts: ChainOptions = {}) {
   const cooldowns = new CooldownTracker(opts.now);

@@ -10,8 +10,11 @@ export interface SearchResult {
   url: string;
   snippet: string;
   published?: string;
-  author?: string;
+  authors?: string[];
   siteName?: string;
+  venue?: string;
+  citations?: number;
+  pdfUrl?: string;
 }
 
 export type SearchOutcome = (

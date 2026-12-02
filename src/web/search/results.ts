@@ -15,7 +15,6 @@ const string = z.string().nullish();
 export const result = z.object({
   title: string,
   url: z.string(),
-  author: string,
 });
 
 export function decodeResults<Schema extends z.ZodType>(
@@ -26,18 +25,22 @@ export function decodeResults<Schema extends z.ZodType>(
   return (json) => payload.parse(json).results.map(map);
 }
 
-export const snippetResults = decodeResults(
-  result.extend({
-    snippet: string,
-    date: string,
-    site_name: string,
-  }),
-  (item) => ({
+export const snippetResult = result.extend({
+  snippet: string,
+  date: string,
+  author: string,
+  site_name: string,
+});
+
+export function mapSnippetResult(item: z.output<typeof snippetResult>): SearchResult {
+  return {
     title: item.title ?? item.url,
     url: item.url,
     snippet: item.snippet ?? "",
     published: item.date ?? undefined,
-    author: item.author ?? undefined,
+    authors: item.author == null ? undefined : [item.author],
     siteName: item.site_name ?? undefined,
-  }),
-);
+  };
+}
+
+export const snippetResults = decodeResults(snippetResult, mapSnippetResult);

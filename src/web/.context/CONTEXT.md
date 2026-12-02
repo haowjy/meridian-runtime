@@ -1,7 +1,8 @@
 # Web contracts
 
 Hosts choose the providers, keys and their order. Each search chain and reader owns its
-cooldown state. A typed provider error can open a cooldown. An empty search result
+cooldown state. A typed provider error can open a cooldown. Provider API requests
+never follow redirects and treat a redirect as a `transient` failure. An empty search result
 list (`[]`) is a valid answer: it leaves the provider healthy and stops the fallback chain.
 Hosted fetch failures for one URL leave the provider healthy. Caller cancellation
 or a typed `aborted` error stops the chain. A provider's untyped `AbortError` is

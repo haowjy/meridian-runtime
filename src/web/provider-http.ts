@@ -25,7 +25,7 @@ export function createProviderClient(
   const base = new URL(options.baseUrl ?? baseUrl);
   const timeoutMs = options.timeoutMs ?? 15_000;
   return {
-    url: (path: string) => new URL(path, base),
+    url: (path: string): URL => new URL(path, base),
     async json<T>(
       url: URL,
       decode: (json: unknown) => T,
@@ -42,13 +42,15 @@ export function createProviderClient(
             method: body === undefined ? "GET" : "POST",
             headers,
             body: body === undefined ? undefined : JSON.stringify(body),
-            redirect: "error",
+            redirect: "manual",
             signal: deadline,
           });
-          if (!response.ok) {
-            const { status } = response;
-            const message = `Provider returned HTTP ${status}`;
+          const { status } = response;
+          const redirect = response.type === "opaqueredirect" || (status >= 300 && status < 400);
+          if (redirect || !response.ok) {
             await response.body?.cancel();
+            if (redirect) throw new WebProviderError("transient", "Provider returned a redirect");
+            const message = `Provider returned HTTP ${status}`;
             if (status === 429) {
               throw new WebProviderError(
                 "rate_limited",
