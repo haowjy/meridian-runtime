@@ -111,7 +111,11 @@ export interface ModelInfo {
   contextWindow: number;
   maxOutputTokens: number;
   promptCache: PromptCacheDescriptor;
-  /** False for models using per-message effort; treat omitted as true. Top-level effort can still invalidate the prefix. */
+  /**
+   * True or omitted when the wire sends effort in the cached prefix, including Anthropic's
+   * top-level `output_config.effort`. False only when the model's endpoint applies effort
+   * outside the cached prefix.
+   */
   effortInvalidatesCache?: boolean;
   /** Input kinds the model takes, copied from models.dev `modalities.input`. */
   inputModalities: readonly InputModality[];

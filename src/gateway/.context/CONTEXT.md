@@ -227,11 +227,10 @@ prints a console warning (once per client), and the explicit key still wins.
 
 A model entry carries its offering's `promptCache: { kind, shortTtlSeconds, longTtlSeconds }`; `null`
 means the provider documents no lifetime, which is unknown, not infinite (a host's cache prediction
-should read it as cold). `ModelInfo.effortInvalidatesCache` is a per-model fact: false on models
-when effort changes use the [per-message beta](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)
-(supported by Claude Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2, among others), true where
-top-level effort is part of the cached prefix. Callers treat an omitted value as true. The Anthropic
-mapper still sends top-level effort, so model support for the beta alone does not make a swap warm.
+should read it as cold). Set `ModelInfo.effortInvalidatesCache` to true or omit it when the wire
+sends effort in the cached prefix, as Anthropic does today with top-level `output_config.effort`.
+Set it to false only when the model's endpoint applies effort outside the cached prefix. Model
+support for per-message effort alone does not make an effort swap preserve the cache.
 Each adapter keeps one table of the
 lifetimes its wire can express, used for both the creation-time check (`assertModelsOnWire`) and the
 request mapping (OpenAI: 30m and 12h; Anthropic: 5m and 1h, explicit models only; Gemini: none, its
@@ -244,8 +243,8 @@ cache-write split by lifetime, adapters attribute all writes to the lifetime the
 
 Only `explicit` offerings get `cache_control`. The Anthropic adapter marks the last system
 block and the last block of the two most recent wire `user` messages (tool results are user
-turns there), walking back past a block that cannot carry a mark (thinking, empty text);
-DeepSeek gets none and keeps a joined `system` string. The request carries no marks of its own, so every
+turns there). Wire user messages never carry thinking blocks. DeepSeek gets no marks and keeps
+a joined `system` string. The request carries no marks of its own, so every
 Anthropic-format request is marked the same way.
 
 `Usage.cacheWriteLongTokens` (Anthropic's `cache_creation.ephemeral_1h_input_tokens`; OpenAI's
@@ -272,11 +271,13 @@ Anthropic uses beta Messages and appends `thinking-binding-controls-2026-08-01` 
 `anthropic-beta` header, retaining configured betas and OAuth. An explicit level maps to
 `output_config.effort`. Thinking-capable models send adaptive thinking (or enabled thinking with
 the model's `reasoning.anthropicThinkingBudgetTokens`) even at default effort. Both modes request
-`block_binding.prefix_mismatch_behavior: "drop_block"`. Signed thinking and redacted thinking
-go back unchanged, in order, to the issuing provider even when the target model differs. The
-provider drops unreadable or prefix-mismatched blocks without billing for them and lists them in
-`input_transformations` on the provider response. If effort resolves to `none`, the mapper sends
-disabled thinking with no binding controls and leaves out all historical thinking. A model that
+`block_binding.prefix_mismatch_behavior: "drop_block"`. With binding controls, signed and redacted
+thinking can go back to the issuing provider even when the target model differs. When the mapper
+sends no `thinking` config, it replays only blocks from the same provider and model. Signed and
+redacted thinking blocks keep their original order even when assistant messages merge; with
+`drop_block`, the provider drops unreadable or prefix-mismatched blocks without billing for them
+and lists them in `input_transformations` on the response. If effort resolves to `none`, the mapper
+sends disabled thinking with no binding controls and leaves out all historical thinking. A model that
 declares `reasoning.thinksByDefault` (for example, DeepSeek) still gets an empty thinking block
 before a replayed tool call when the turn has no thinking and the call is not switched off.
 

@@ -15,7 +15,12 @@ const LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 // DeepSeek's row has a thinking toggle; Claude's has none.
 function toParams(
   request: GenerateRequest,
-  model: { id: string; maxOutputTokens: number; anthropicThinkingBudgetTokens?: number },
+  model: {
+    id: string;
+    maxOutputTokens: number;
+    efforts?: readonly string[];
+    anthropicThinkingBudgetTokens?: number;
+  },
   providerId: string,
   cacheTtlSeconds: number | null = null,
 ) {
@@ -28,6 +33,7 @@ function toParams(
       : { efforts: ["low", "medium", "high", "max"] };
   const reasoning = {
     ...support,
+    efforts: model.efforts ?? support.efforts,
     anthropicThinkingBudgetTokens: model.anthropicThinkingBudgetTokens,
   };
   return toAnthropicMessageParams(
@@ -174,6 +180,23 @@ describe("toAnthropicMessageParams thinking-before-tool_use repair", () => {
       block_binding: { prefix_mismatch_behavior: "drop_block" },
     });
     expect(assistantBlocks(params).map((b) => b.type)).toEqual(["text", "tool_use"]);
+  });
+
+  it("replays only the target model's thinking when no thinking config is sent", () => {
+    const request = requestWithThinking("anthropic");
+    const model = { maxOutputTokens: 4096, efforts: [] };
+    const own = toParams(request, { ...model, id: "old-model" }, "anthropic");
+    const foreign = toParams(request, { ...model, id: "new-model" }, "anthropic");
+
+    expect(own.thinking).toBeUndefined();
+    expect(foreign.thinking).toBeUndefined();
+    expect(assistantBlocks(own)).toMatchObject([
+      { type: "thinking", thinking: "load it", signature: "sig" },
+      { type: "text", text: "before the second thinking block" },
+      { type: "redacted_thinking", data: "opaque" },
+      { type: "tool_use", id: "call_1" },
+    ]);
+    expect(assistantBlocks(foreign).map((block) => block.type)).toEqual(["text", "tool_use"]);
   });
 
   it("fills empty thinking after unsigned reasoning is dropped", () => {

@@ -66,6 +66,10 @@ type MediaBlock = Extract<AnthropicContentBlock, { type: "image" | "document" }>
 type WireMessage = { role: "user" | "assistant"; content: string | AnthropicContentBlock[] };
 
 type MapTarget = Pick<ModelInfo, "id" | "providerModelId" | "provider" | "wire">;
+type ThinkingConfig = Extract<
+  BetaThinkingConfigParam,
+  { type: "adaptive" | "enabled" | "disabled" }
+>;
 
 const INVALID_TOOL_ID_CHAR = /[^a-zA-Z0-9_-]/;
 
@@ -100,7 +104,7 @@ function mapMediaToAnthropicBlock(part: MediaPart, target: MapTarget): MediaBloc
 function mapContentPartToAnthropicBlock(
   part: ContentPart,
   target: MapTarget,
-  replayThinking: boolean,
+  thinking: ThinkingConfig | undefined,
 ): AnthropicContentBlock | null {
   switch (part.type) {
     case "text":
@@ -121,8 +125,14 @@ function mapContentPartToAnthropicBlock(
     case "tool_result":
       return mapToolResult(part, target);
     case "reasoning": {
-      if (!replayThinking || part.providerOptions?.meridian?.provider !== target.provider)
+      const origin = part.providerOptions?.meridian;
+      if (
+        thinking?.type === "disabled" ||
+        origin?.provider !== target.provider ||
+        (!thinking?.block_binding && origin.model !== target.id)
+      ) {
         return null;
+      }
       const anthropic = part.providerOptions?.anthropic;
       if (anthropic?.redacted === true && typeof anthropic.data === "string") {
         return {
@@ -183,7 +193,7 @@ function textFromParts(parts: ContentPart[]): string {
 function mapMessage(
   message: Message,
   target: MapTarget,
-  replayThinking: boolean,
+  thinking: ThinkingConfig | undefined,
 ): WireMessage | null {
   if (message.role === "system") return null;
 
@@ -208,7 +218,7 @@ function mapMessage(
   }
 
   const blocks = message.content
-    .map((part) => mapContentPartToAnthropicBlock(part, target, replayThinking))
+    .map((part) => mapContentPartToAnthropicBlock(part, target, thinking))
     .filter((p): p is AnthropicContentBlock => p !== null);
   return blocks.length > 0 ? { role: message.role, content: blocks } : null;
 }
@@ -320,7 +330,7 @@ function mapTools(tools: Tool[] | undefined, projectSchema: boolean): BetaTool[]
 function mapThinking(
   support: ModelInfo["reasoning"],
   effort: string | undefined,
-): BetaThinkingConfigParam | undefined {
+): ThinkingConfig | undefined {
   if (effort === "none") return { type: "disabled" };
   const block_binding: BetaThinkingBlockBinding = { prefix_mismatch_behavior: "drop_block" };
   if (support.anthropicThinkingBudgetTokens !== undefined) {
@@ -351,16 +361,15 @@ export function toAnthropicMessageParams(
       : undefined;
   const effort = call.reasoning === "default" ? undefined : call.reasoning.effort;
   const thinking = mapThinking(model.reasoning, effort);
-  const replayThinking = thinking?.type !== "disabled";
   const tools = mapTools(request.tools, model.projectToolSchema === true);
   const messages = mergeConsecutiveSameRole(
     request.messages
-      .map((message) => mapMessage(message, model, replayThinking))
+      .map((message) => mapMessage(message, model, thinking))
       .filter((m): m is WireMessage => m !== null),
   );
 
   const repaired =
-    model.reasoning.thinksByDefault && replayThinking
+    model.reasoning.thinksByDefault && thinking?.type !== "disabled"
       ? ensureThinkingBeforeToolUse(messages)
       : messages;
   const plainSystem = extractSystem(request.messages);
