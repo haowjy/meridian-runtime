@@ -97,8 +97,8 @@ describe("Gemini request mapping", () => {
         ]),
       ],
     });
-    const parts = (providerOptions?: typeof issued, model = "gemini-3-x") =>
-      toGeminiParams(request(providerOptions), target(model), CALL).contents[1]?.parts;
+    const parts = (providerOptions: typeof issued, model = "gemini-3-x", skip?: boolean) =>
+      toGeminiParams(request(providerOptions), target(model), CALL, skip).contents[1]?.parts;
     expect(parts(issued)).toEqual([
       { text: "thinking", thought: true, thoughtSignature: "sig" },
       { functionCall: { id: "c1", name: "read", args: {} }, thoughtSignature: "sig" },
@@ -111,6 +111,15 @@ describe("Gemini request mapping", () => {
       },
       { functionCall: { id: "c2", name: "read", args: {} } },
     ]);
+    expect(parts(issued, "gemini-3-y", true)).toEqual(parts(issued, "gemini-3-y"));
+    expect(parts(issued, "gemini-3-y", false)).toEqual([
+      { functionCall: { id: "c1", name: "read", args: {} } },
+      { functionCall: { id: "c2", name: "read", args: {} } },
+    ]);
+    expect(parts(issued, "gemini-3-x", false)).toEqual(parts(issued));
+    expect(parts({ ...issued, meridian: { ...issued.meridian, provider: "foreign" } })).toEqual(
+      parts(issued, "gemini-3-y"),
+    );
   });
 });
 

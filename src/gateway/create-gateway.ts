@@ -16,7 +16,7 @@
  */
 
 import { createAnthropicAdapter } from "./adapters/anthropic/adapter.js";
-import { assertCacheTtlsOnWire as assertAnthropicCacheTtlsOnWire } from "./adapters/anthropic/request-map.js";
+import { assertModelOnWire as assertAnthropicModelOnWire } from "./adapters/anthropic/request-map.js";
 import { createGeminiAdapter } from "./adapters/gemini/adapter.js";
 import { assertCacheTtlsOnWire as assertGeminiCacheTtlsOnWire } from "./adapters/gemini/request-map.js";
 import { createOpenAIResponsesAdapter } from "./adapters/openai/adapter.js";
@@ -53,13 +53,13 @@ function createAdapter(config: GatewayConfig["providers"][number]): ProviderAdap
 }
 
 /**
- * Reject a provider whose models ask for cache lifetimes its wire cannot express.
+ * Reject a provider whose model configuration its wire cannot express.
  * Separate from adapter construction so the env factory can check every registry
  * row, including providers whose key is not set in this deployment.
  */
 export function assertModelsOnWire(config: Pick<ProviderConfig, "adapter" | "models">): void {
   for (const model of config.models) {
-    if (config.adapter === "anthropic") assertAnthropicCacheTtlsOnWire(model);
+    if (config.adapter === "anthropic") assertAnthropicModelOnWire(model);
     else if (config.adapter === "openai") assertOpenAICacheTtlsOnWire(model);
     else if (config.adapter === "gemini") assertGeminiCacheTtlsOnWire(model);
   }

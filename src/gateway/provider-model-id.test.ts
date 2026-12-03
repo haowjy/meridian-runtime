@@ -5,7 +5,7 @@ import { toOpenAIResponsesParams } from "./adapters/openai/request-map.js";
 import { createOpenAICompatibleAdapter } from "./adapters/openai-compatible/adapter.js";
 import { toOpenAIChatCompletionParams } from "./adapters/openai-compatible/request-map.js";
 import type { ModelInfo, ResolvedCall } from "./domain/index.js";
-import { user } from "./helpers/messages.js";
+import { assistant, user } from "./helpers/messages.js";
 import {
   createMockOpenAICompatibleServer,
   createMockScriptQueue,
@@ -63,4 +63,38 @@ describe("providerModelId", () => {
       await server.close();
     }
   });
+});
+
+it("replays OpenAI Responses encrypted reasoning only to its exact provider and model", () => {
+  const target = model("openai");
+  const request = {
+    ...REQUEST,
+    messages: [
+      ...REQUEST.messages,
+      assistant([
+        {
+          type: "reasoning",
+          text: "summary",
+          providerOptions: {
+            meridian: { provider: target.provider, model: target.id },
+            openai: { itemId: "rs_1", encrypted: "opaque" },
+          },
+        },
+      ]),
+    ],
+  };
+  expect(toOpenAIResponsesParams(request, target, CALL).input).toContainEqual({
+    type: "reasoning",
+    id: "rs_1",
+    encrypted_content: "opaque",
+    summary: [],
+  });
+  for (const other of [
+    { ...target, provider: "foreign" },
+    { ...target, id: "other" },
+  ]) {
+    expect(toOpenAIResponsesParams(request, other, CALL).input).not.toContainEqual(
+      expect.objectContaining({ type: "reasoning" }),
+    );
+  }
 });

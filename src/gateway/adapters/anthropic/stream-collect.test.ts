@@ -4,7 +4,10 @@
  * Pins implementation decisions (rewrite or delete these cases when one changes):
  * - The terminal message_delta keeps the input categories from message_start
  */
-import type Anthropic from "@anthropic-ai/sdk";
+import type {
+  BetaMessageDeltaUsage,
+  BetaUsage,
+} from "@anthropic-ai/sdk/resources/beta/messages/messages.js";
 import { expect, it } from "vitest";
 import { mapUsage } from "./stream-collect.js";
 
@@ -16,7 +19,7 @@ it("retains Anthropic input categories when the terminal delta only updates outp
       cache_read_input_tokens: 1_792,
       cache_creation_input_tokens: 0,
       output_tokens_details: null,
-    } as Anthropic.Messages.Usage,
+    } as BetaUsage,
     false,
   );
   const terminal = mapUsage(
@@ -26,7 +29,7 @@ it("retains Anthropic input categories when the terminal delta only updates outp
       cache_read_input_tokens: null,
       cache_creation_input_tokens: null,
       output_tokens_details: null,
-    } as Anthropic.Messages.MessageDeltaUsage,
+    } as BetaMessageDeltaUsage,
     false,
     initial,
   );

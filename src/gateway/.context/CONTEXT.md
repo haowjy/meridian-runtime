@@ -129,9 +129,12 @@ The mock reports request-derived synthetic input usage so a host can test its hi
 trimming against long histories. These counters test control flow, not provider
 pricing or cache performance.
 
-Malformed tool-argument JSON is repaired at the gateway helper or surfaced as a
-typed parse refusal. Tool execution still validates the original Zod contract;
-provider advertisement is not argument authority.
+`parseToolCallArguments` parses the final raw JSON, repairs it when possible, and returns a
+typed parse failure if it cannot make an object. A caller previewing streamed tool input can feed
+each raw delta once into one `StreamingJsonParser` per call. Its `append` returns a live object:
+nested values and open strings update in place, scalars arrive at their delimiter, and a malformed
+prefix stops the preview. It does not repair JSON or certify final arguments. Use the final parser
+for that and validate its result against the original tool schema before execution.
 
 ## Media
 
@@ -206,8 +209,10 @@ prints a console warning (once per client), and the explicit key still wins.
 - Thought signatures live in `providerOptions.gemini.signature` beside `meridian: {provider,
   model}` on the text, reasoning or `tool_use` part they came on, and go back only to that
   provider/model. A replayed first function call of a `functionCallIds` model without one gets
-  `skip_thought_signature_validator`, Google's documented bypass, because Gemini 3 refuses the
-  step otherwise (history from another model, or one with its thinking removed).
+  `skip_thought_signature_validator` where the endpoint accepts it. `ProviderConfig.skipThoughtSignatureValidator`
+  defaults to true for the Gemini Developer API; set it to false for Vertex so the mapper omits the
+  sentinel without affecting replay of real signatures. This setting only changes the request
+  body; it does not select Vertex routing or authentication.
 - `Usage` folds thought tokens into `outputTokens` and tool-use prompt tokens into `inputTokens`.
   A file fetched by link is counted in `totalTokenCount` only (`promptTokenCount` is absent), so
   the input is read from the total.
@@ -222,7 +227,11 @@ prints a console warning (once per client), and the explicit key still wins.
 
 A model entry carries its offering's `promptCache: { kind, shortTtlSeconds, longTtlSeconds }`; `null`
 means the provider documents no lifetime, which is unknown, not infinite (a host's cache prediction
-should read it as cold). Each adapter keeps one table of the
+should read it as cold). Set `ModelInfo.effortInvalidatesCache` to true or omit it when the wire
+sends effort in the cached prefix, as Anthropic does today with top-level `output_config.effort`.
+Set it to false only when the model's endpoint applies effort outside the cached prefix. Model
+support for per-message effort alone does not make an effort swap preserve the cache.
+Each adapter keeps one table of the
 lifetimes its wire can express, used for both the creation-time check (`assertModelsOnWire`) and the
 request mapping (OpenAI: 30m and 12h; Anthropic: 5m and 1h, explicit models only; Gemini: none, its
 implicit cache documents no lifetime and takes no mark).
@@ -234,8 +243,8 @@ cache-write split by lifetime, adapters attribute all writes to the lifetime the
 
 Only `explicit` offerings get `cache_control`. The Anthropic adapter marks the last system
 block and the last block of the two most recent wire `user` messages (tool results are user
-turns there), walking back past a block that cannot carry a mark (thinking, empty text);
-DeepSeek gets none and keeps a joined `system` string. The request carries no marks of its own, so every
+turns there). Wire user messages never carry thinking blocks. DeepSeek gets no marks and keeps
+a joined `system` string. The request carries no marks of its own, so every
 Anthropic-format request is marked the same way.
 
 `Usage.cacheWriteLongTokens` (Anthropic's `cache_creation.ephemeral_1h_input_tokens`; OpenAI's
@@ -252,11 +261,29 @@ a model that can't switch off gives its lowest other level); else `default` when
 A reasoning model whose row lists no level therefore gets `default` for any request, `none` included: such
 models take no effort parameter on the wire, so sending one would be rejected. This is the one place the
 gateway differs from Mars's `resolveEffort`, which would return the requested level for such a row.
-Adapters translate only where their wire spells a level differently. Anthropic (Claude and DeepSeek) sends a level as `output_config.effort` and
-`none` as `thinking: {type: "disabled"}`; OpenAI Responses sends `reasoning.effort` with `summary: "auto"` (`none` without the summary);
-`openai-compatible` sends every level as `reasoning_effort`, `none` included; Gemini sends `thinkingLevel` upper-cased
-and `none` as `thinkingBudget: 0`. A model that declares `reasoning.thinksByDefault` gets an empty thinking
-block before a replayed `tool_use` unless the call resolves to `none`.
+Adapters translate only where their wire spells a level differently. OpenAI Responses sends
+`reasoning.effort` with `summary: "auto"` (`none` without the summary), and only replays encrypted
+reasoning on an exact provider/model match. `openai-compatible` sends every level as
+`reasoning_effort`, `none` included, and does not replay reasoning. Gemini sends `thinkingLevel`
+upper-cased and `none` as `thinkingBudget: 0`.
+
+Anthropic uses beta Messages and appends `thinking-binding-controls-2026-08-01` to the outgoing
+`anthropic-beta` header, retaining configured betas and OAuth. An explicit level maps to
+`output_config.effort`. Thinking-capable models send adaptive thinking (or enabled thinking with
+the model's `reasoning.anthropicThinkingBudgetTokens`) even at default effort. Both modes request
+`block_binding.prefix_mismatch_behavior: "drop_block"`. With binding controls, signed and redacted
+thinking can go back to the issuing provider even when the target model differs. When the mapper
+sends no `thinking` config, it replays only blocks from the same provider and model. Signed and
+redacted thinking blocks keep their original order even when assistant messages merge; with
+`drop_block`, the provider drops unreadable or prefix-mismatched blocks without billing for them
+and lists them in `input_transformations` on the response. If effort resolves to `none`, the mapper
+sends disabled thinking with no binding controls and leaves out all historical thinking. A model that
+declares `reasoning.thinksByDefault` (for example, DeepSeek) still gets an empty thinking block
+before a replayed tool call when the turn has no thinking and the call is not switched off.
+
+Valid Anthropic tool IDs pass through unchanged. IDs outside the wire's 1–64 ASCII letters, digits,
+underscores and hyphens are mapped by the same deterministic function on calls and results, without
+altering the stored ID.
 
 A provider row declares `projectToolSchema` (copied onto `ModelInfo`; only Anthropic) to get
 `anthropicToolSchema` on its tools; the adapter reads the flag and `model.provider`, never a provider id
