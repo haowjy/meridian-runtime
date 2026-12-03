@@ -14,7 +14,7 @@
  *   is kept in `providerOptions.gemini.signature` and sent back on the same part, only to the
  *   provider/model pair that issued it. Gemini 3 rejects a replayed function-call step whose
  *   first call carries no signature (history from another model, or one with its thinking removed), so that
- *   call gets Google's documented validator-bypass value.
+ *   call gets Google's validator-bypass value only on endpoints that accept it.
  * - Prompt caching is implicit: no mark and no TTL is sent.
  */
 import type {
@@ -100,7 +100,7 @@ function userParts(message: Message, target: Target): Part[] {
   return parts;
 }
 
-function modelParts(message: Message, target: Target): Part[] {
+function modelParts(message: Message, target: Target, skipValidator: boolean): Part[] {
   const parts: Part[] = [];
   let firstCall = true;
   for (const part of message.content) {
@@ -116,7 +116,9 @@ function modelParts(message: Message, target: Target): Part[] {
     } else if (part.type === "tool_use") {
       const signature =
         thoughtSignature ??
-        (firstCall && target.functionCallIds ? SKIP_SIGNATURE_VALIDATION : undefined);
+        (firstCall && target.functionCallIds && skipValidator
+          ? SKIP_SIGNATURE_VALIDATION
+          : undefined);
       parts.push({
         functionCall: { ...callId(part.toolCallId, target), name: part.toolName, args: part.input },
         ...(signature ? { thoughtSignature: signature } : {}),
@@ -153,7 +155,7 @@ function toolResultParts(message: Message, calls: ToolCallPairing<string>, targe
   return parts;
 }
 
-function mapContents(messages: Message[], target: Target): Content[] {
+function mapContents(messages: Message[], target: Target, skipValidator: boolean): Content[] {
   const calls = new ToolCallPairing<string>();
   const contents: Content[] = [];
   for (const message of messages) {
@@ -166,7 +168,7 @@ function mapContents(messages: Message[], target: Target): Content[] {
       message.role === "tool"
         ? toolResultParts(message, calls, target)
         : message.role === "assistant"
-          ? modelParts(message, target)
+          ? modelParts(message, target, skipValidator)
           : userParts(message, target);
     if (parts.length === 0) continue;
     const last = contents.at(-1);
@@ -210,8 +212,9 @@ export interface GeminiParams {
 
 export function toGeminiParams(
   request: GenerateRequest,
-  model: Pick<ModelInfo, "id" | "providerModelId" | "provider" | "wire" | "functionCallIds">,
+  model: Target,
   call: ResolvedCall,
+  skipValidator = true,
 ): GeminiParams {
   const system = request.messages
     .filter((m) => m.role === "system")
@@ -220,7 +223,7 @@ export function toGeminiParams(
     .join("\n");
   return {
     model: model.providerModelId ?? model.id,
-    contents: mapContents(request.messages, model),
+    contents: mapContents(request.messages, model, skipValidator),
     config: {
       ...(system ? { systemInstruction: system } : {}),
       tools: mapTools(request.tools),

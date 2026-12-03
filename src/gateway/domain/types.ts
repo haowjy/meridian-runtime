@@ -63,6 +63,8 @@ export function resolvePromptCacheTtlSeconds(
 export interface ReasoningSupport {
   /** The levels the model accepts. `none` means it can switch reasoning off. */
   efforts: readonly string[];
+  /** Use budget-based thinking on the Anthropic wire instead of adaptive thinking (at least 1,024, below maxOutputTokens). */
+  anthropicThinkingBudgetTokens?: number;
   /**
    * The model reasons unless switched off, so the Anthropic adapter must repair a replayed
    * tool-use turn that lost its thinking block. Declared, not inferred from `efforts`:
@@ -109,6 +111,8 @@ export interface ModelInfo {
   contextWindow: number;
   maxOutputTokens: number;
   promptCache: PromptCacheDescriptor;
+  /** False for models using per-message effort; treat omitted as true. Top-level effort can still invalidate the prefix. */
+  effortInvalidatesCache?: boolean;
   /** Input kinds the model takes, copied from models.dev `modalities.input`. */
   inputModalities: readonly InputModality[];
   /** Largest file in bytes its provider fetches by link, where the provider documents one. */
@@ -116,10 +120,8 @@ export interface ModelInfo {
   /** What its provider accepts in one request, where documented (`placeMedia` applies them). */
   mediaLimits?: MediaLimits;
   /**
-   * Function calls carry ids their results pair with. On the Gemini wire that comes with three
-   * behaviours: each function call carries an `id`, a function response may hold media, and a
-   * replayed first call without a thought signature gets `skip_thought_signature_validator`.
-   * Unset: pairing by name and order, no media in a function response.
+   * Function calls carry ids their results pair with, and on Gemini their responses may hold media.
+   * Unset: pairing by name and order, no media in a Gemini function response.
    */
   functionCallIds?: true;
   /** The serving host fetches image links on a wire that doesn't by default (`ProviderConfig.imageLinks`). Set by the gateway. */
@@ -448,6 +450,8 @@ export interface ProviderConfig {
    * themselves and ignore this.
    */
   imageLinks?: true;
+  /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
+  skipThoughtSignatureValidator?: boolean;
   models: ProviderModel[];
 }
 

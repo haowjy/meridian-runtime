@@ -15,17 +15,21 @@ const LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
 // DeepSeek's row has a thinking toggle; Claude's has none.
 function toParams(
   request: GenerateRequest,
-  model: { id: string; maxOutputTokens: number },
+  model: { id: string; maxOutputTokens: number; anthropicThinkingBudgetTokens?: number },
   providerId: string,
   cacheTtlSeconds: number | null = null,
 ) {
-  const reasoning =
+  const support =
     providerId === "deepseek"
       ? {
           efforts: ["none", "low", "high", "max"],
           thinksByDefault: true as const,
         }
       : { efforts: ["low", "medium", "high", "max"] };
+  const reasoning = {
+    ...support,
+    anthropicThinkingBudgetTokens: model.anthropicThinkingBudgetTokens,
+  };
   return toAnthropicMessageParams(
     request,
     {
@@ -93,6 +97,31 @@ function assistantBlocks(params: ReturnType<typeof toAnthropicMessageParams>) {
   return typeof content === "string" ? [{ type: "text" as const, text: content }] : (content ?? []);
 }
 
+function requestWithThinking(provider: string): GenerateRequest {
+  const origin = { provider, model: "old-model" };
+  return {
+    promptCacheRetention: "none",
+    messages: [
+      user("hi"),
+      assistant([
+        {
+          type: "reasoning",
+          text: "load it",
+          providerOptions: { meridian: origin, anthropic: { signature: "sig" } },
+        },
+        text("before the second thinking block"),
+        {
+          type: "reasoning",
+          text: "",
+          providerOptions: { meridian: origin, anthropic: { redacted: true, data: "opaque" } },
+        },
+        { type: "tool_use", toolCallId: "call_1", toolName: "skill", input: {} },
+      ]),
+      toolResult("call_1", [text("done")]),
+    ],
+  };
+}
+
 describe("toAnthropicMessageParams thinking-before-tool_use repair", () => {
   it("prepends empty thinking on DeepSeek when tool_use has none", () => {
     const params = toParams(
@@ -104,52 +133,47 @@ describe("toAnthropicMessageParams thinking-before-tool_use repair", () => {
     expect(assistantBlocks(params).some((block) => block.type === "tool_use")).toBe(true);
   });
 
-  it("does not invent thinking for Anthropic when reasoning is disabled", () => {
+  it("strips signed and redacted thinking and does not inject an empty block when disabled", () => {
     const params = toParams(
-      { ...requestWithToolPair(), reasoning: "none" },
-      { id: "claude-sonnet-4", maxOutputTokens: 4096 },
-      "anthropic",
-    );
-    expect(assistantBlocks(params).some((block) => block.type === "thinking")).toBe(false);
-  });
-
-  it("leaves signed thinking in place", () => {
-    const params = toParams(
-      {
-        promptCacheRetention: "short" as const,
-        messages: [
-          user("hi"),
-          assistant([
-            {
-              type: "reasoning",
-              text: "load it",
-              providerOptions: {
-                meridian: { provider: "deepseek", model: "deepseek-flash" },
-                anthropic: { signature: "sig" },
-              },
-            },
-            {
-              type: "tool_use",
-              toolCallId: "call_1",
-              toolName: "skill",
-              input: { slug: "writing-principles" },
-            },
-          ]),
-          toolResult("call_1", [
-            text(JSON.stringify({ slug: "writing-principles", body: "body" })),
-          ]),
-        ],
-        tools: [skillTool],
-      },
-      { id: "deepseek-flash", maxOutputTokens: 256 },
+      { ...requestWithThinking("deepseek"), reasoning: "none" },
+      { id: "old-model", maxOutputTokens: 4096 },
       "deepseek",
     );
-    expect(assistantBlocks(params)[0]).toMatchObject({
-      type: "thinking",
-      thinking: "load it",
-      signature: "sig",
+    expect(params.thinking).toEqual({ type: "disabled" });
+    expect(assistantBlocks(params).map((b) => b.type)).toEqual(["text", "tool_use"]);
+  });
+
+  it.each([undefined, "high"])("binds adaptive thinking on resolved effort %s", (reasoning) => {
+    const params = toParams(
+      { ...requestWithThinking("anthropic"), reasoning },
+      { id: "new-claude", maxOutputTokens: 4096 },
+      "anthropic",
+    );
+    expect(params.thinking).toEqual({
+      type: "adaptive",
+      block_binding: { prefix_mismatch_behavior: "drop_block" },
     });
-    expect(assistantBlocks(params).filter((block) => block.type === "thinking")).toHaveLength(1);
+    expect(params.output_config).toEqual(reasoning ? { effort: reasoning } : undefined);
+    expect(assistantBlocks(params)).toMatchObject([
+      { type: "thinking", thinking: "load it", signature: "sig" },
+      { type: "text", text: "before the second thinking block" },
+      { type: "redacted_thinking", data: "opaque" },
+      { type: "tool_use", id: "call_1" },
+    ]);
+  });
+
+  it("binds budget-based thinking without replaying blocks from a different provider", () => {
+    const params = toParams(
+      requestWithThinking("foreign"),
+      { id: "claude-budget", maxOutputTokens: 4096, anthropicThinkingBudgetTokens: 2048 },
+      "anthropic",
+    );
+    expect(params.thinking).toEqual({
+      type: "enabled",
+      budget_tokens: 2048,
+      block_binding: { prefix_mismatch_behavior: "drop_block" },
+    });
+    expect(assistantBlocks(params).map((b) => b.type)).toEqual(["text", "tool_use"]);
   });
 
   it("fills empty thinking after unsigned reasoning is dropped", () => {
@@ -178,6 +202,29 @@ describe("toAnthropicMessageParams thinking-before-tool_use repair", () => {
     );
     expect(assistantBlocks(params)[0]).toEqual({ type: "thinking", thinking: "" });
   });
+});
+
+it("keeps valid tool IDs and deterministically pairs sanitized IDs without simple prefix collisions", () => {
+  const ids = ["call_1-OK", "a".repeat(64), "a".repeat(65), "a".repeat(66), "a:b", "a/b", ""];
+  const request: GenerateRequest = {
+    promptCacheRetention: "none",
+    messages: [
+      assistant(
+        ids.map((toolCallId) => ({ type: "tool_use", toolCallId, toolName: "skill", input: {} })),
+      ),
+      ...ids.map((id) => toolResult(id, [text("ok")])),
+    ],
+  };
+  const map = () => toParams(request, { id: "claude", maxOutputTokens: 4096 }, "anthropic");
+  const params = map();
+  const mapped = assistantBlocks(params).flatMap((b) => (b.type === "tool_use" ? [b.id] : []));
+  expect(mapped.slice(0, 2)).toEqual(ids.slice(0, 2));
+  expect(new Set(mapped).size).toBe(ids.length);
+  expect(mapped.every((id) => /^[a-zA-Z0-9_-]{1,64}$/.test(id))).toBe(true);
+  expect(params.messages[1].content).toMatchObject(
+    mapped.map((tool_use_id) => ({ type: "tool_result", tool_use_id })),
+  );
+  expect(map().messages).toEqual(params.messages);
 });
 
 describe("Anthropic message alternation", () => {

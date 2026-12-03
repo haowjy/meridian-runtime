@@ -7,7 +7,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import type { ProviderConfig, ProviderCredential } from "../../domain/index.js";
 import type { ProviderAdapter } from "../../ports/provider-adapter.js";
-import { bearerClientOptions, clientForRequest } from "../credentials.js";
+import { appendAnthropicBeta, bearerClientOptions, clientForRequest } from "../credentials.js";
 import {
   ANTHROPIC_ENV_OPTOUT,
   type ProviderErrorPatterns,
@@ -30,6 +30,13 @@ export const ANTHROPIC_ERROR_PATTERNS: Partial<ProviderErrorPatterns> = {
   contentFiltered: /content[\s\S]*(?:filter|blocked)|(?:filter|blocked)[\s\S]*content/,
 };
 
+// The SDK's betas option would replace the configured header rather than appending to it.
+const anthropicFetch: typeof fetch = (input, init) => {
+  const headers = new Headers(init?.headers);
+  appendAnthropicBeta(headers, "thinking-binding-controls-2026-08-01");
+  return providerFetch(input, { ...init, headers });
+};
+
 /**
  * A token goes through the shared `bearerFetch` (with Anthropic's OAuth beta header) instead of
  * the SDK's `credentials`, because the SDK's one 401 refresh needs `maxRetries` above 0, which
@@ -37,7 +44,7 @@ export const ANTHROPIC_ERROR_PATTERNS: Partial<ProviderErrorPatterns> = {
  * lookup; with a key set, it never reads a profile or federation config from disk.
  */
 function authOptions(credential: ProviderCredential | undefined) {
-  return { authToken: null, ...bearerClientOptions(credential, providerFetch, "anthropic") };
+  return { authToken: null, ...bearerClientOptions(credential, anthropicFetch, "anthropic") };
 }
 
 export function createAnthropicAdapter(config: ProviderConfig): ProviderAdapter {
@@ -59,7 +66,7 @@ export function createAnthropicAdapter(config: ProviderConfig): ProviderAdapter 
         signal: request.signal,
         errorPatterns: ANTHROPIC_ERROR_PATTERNS,
         open: () =>
-          clientFor(request).messages.create(toAnthropicMessageParams(request, model, call), {
+          clientFor(request).beta.messages.create(toAnthropicMessageParams(request, model, call), {
             signal: request.signal,
           }),
         events: (event) => eventsFromAnthropicStreamEvent(event, acc),

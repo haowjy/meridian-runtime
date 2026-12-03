@@ -93,7 +93,9 @@ export function createGeminiAdapter(config: ProviderConfig): ProviderAdapter {
         start: { type: "start", model: model.id, provider: providerId },
         signal: request.signal,
         open: () =>
-          clientFor(request).models.generateContentStream(toGeminiParams(request, model, call)),
+          clientFor(request).models.generateContentStream(
+            toGeminiParams(request, model, call, config.skipThoughtSignatureValidator),
+          ),
         normalizeError: geminiErrorShape,
         events: (chunk) => eventsFromGeminiChunk(chunk, acc),
         result: () => buildGenerateResult(acc),

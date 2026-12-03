@@ -109,10 +109,12 @@ function bearerFetch(
   };
 }
 
-/** Anthropic's OAuth bearer tokens need this beta, next to any beta the request already names. */
-function anthropicOAuthBeta(headers: Headers) {
-  const beta = headers.get("anthropic-beta");
-  headers.set("anthropic-beta", beta ? `${beta},oauth-2025-04-20` : "oauth-2025-04-20");
+export function appendAnthropicBeta(headers: Headers, beta: string): void {
+  const existing = headers.get("anthropic-beta");
+  if (!existing) headers.set("anthropic-beta", beta);
+  else if (!existing.split(",").some((value) => value.trim() === beta)) {
+    headers.append("anthropic-beta", beta);
+  }
 }
 
 /** The `fetch` and `apiKey` client options for a wire carrying `credential`. */
@@ -127,7 +129,9 @@ export function bearerClientOptions(
       fetch: bearerFetch(
         credential.accessToken,
         base,
-        wire === "anthropic" ? anthropicOAuthBeta : () => {},
+        wire === "anthropic"
+          ? (headers) => appendAnthropicBeta(headers, "oauth-2025-04-20")
+          : () => {},
       ),
     };
   }

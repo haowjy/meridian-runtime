@@ -24,7 +24,11 @@
  *   `input_json_delta` (partial JSON for tool input — must be concatenated
  *   before parsing).
  */
-import type Anthropic from "@anthropic-ai/sdk";
+import type {
+  BetaMessageDeltaUsage,
+  BetaRawMessageStreamEvent,
+  BetaUsage,
+} from "@anthropic-ai/sdk/resources/beta/messages/messages.js";
 import type {
   ContentPart,
   FinishReason,
@@ -129,7 +133,7 @@ export function mapStopReason(reason: string | null | undefined): FinishReason {
 // ── Usage mapping ─────────────────────────────────────────────────
 
 export function mapUsage(
-  usage: Anthropic.Messages.Usage | Anthropic.Messages.MessageDeltaUsage,
+  usage: BetaUsage | BetaMessageDeltaUsage,
   longCacheWrites: boolean,
   fallback?: Usage,
 ): Usage {
@@ -173,7 +177,7 @@ export function mapUsage(
 // ── Stream event processing ───────────────────────────────────────
 
 export function* eventsFromAnthropicStreamEvent(
-  event: Anthropic.Messages.RawMessageStreamEvent,
+  event: BetaRawMessageStreamEvent,
   acc: StreamAccumulator,
 ): Generator<StreamEvent> {
   // The generator emits canonical deltas for low-latency subscribers and keeps
@@ -255,7 +259,7 @@ export function* eventsFromAnthropicStreamEvent(
       if (delta.type === "signature_delta") {
         // Signature deltas are metadata, not user-visible text. They must be
         // retained on the reasoning block so the final ReasoningPart can be
-        // replayed to Anthropic when provider/model origin matches. Per
+        // replayed to Anthropic when provider origin matches. Per
         // Anthropic docs, signature_delta arrives just before
         // content_block_stop for the same block.
         const entry = acc.reasoningBlocks.get(event.index) ?? { text: "" };

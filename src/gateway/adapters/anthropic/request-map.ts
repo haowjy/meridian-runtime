@@ -1,44 +1,13 @@
-// biome-ignore-all lint/suspicious/noExplicitAny: Adapter request-map bridges canonical ↔ SDK types; casts are intentional.
-/**
- * Anthropic request mapper: converts canonical GenerateRequests into Anthropic
- * Messages request bodies (messages, system, tools, thinking config). Owns the
- * canonical→Anthropic translation.
- *
- * Key decisions:
- * - System messages are extracted into the top-level `system` param because
- *   Anthropic treats system prompts separately from the message array.
- * - Tool-result messages (role="tool") become user messages with tool_result
- *   content blocks — Anthropic requires tool results in a user-turn message.
- * - Reasoning replay: thinking/redacted_thinking blocks (with signature or
- *   data) are only sent back to the same provider/model pair. Redacted thinking
- *   carries opaque provider data for continuity.
- * - Consecutive same-role messages are merged to satisfy Anthropic's
- *   alternating user/assistant requirement. Thinking blocks within assistant
- *   content are ordered first (Anthropic requires thinking before tool_use/text).
- * - Last-step repair: models that think by default (`reasoning.thinksByDefault`) and
- *   are not switched off prepend empty `{ type: "thinking", thinking: "" }` when an
- *   assistant message has tool_use and no thinking block. Missing tool_result
- *   is repaired earlier in context-builder `completeToolResultGroups`.
- * - Reasoning: a resolved effort goes out as `output_config.effort`; `none` (only
- *   resolved for a model whose row lists it) goes out as `thinking: {type: "disabled"}`;
- *   `default` sends nothing. A model that lists no `none` never resolves to off, which
- *   matters because a model that thinks adaptively answers `thinking: disabled` with a 400.
- * - Prompt caching: when the call resolves to an explicit `cache_control`
- *   (`markCachePrefix`), the mapper marks the last system block and the last
- *   block of the two most recent wire `user` messages — three breakpoints, under
- *   Anthropic's limit of 4. Tools are never marked: Anthropic renders tools before
- *   system before messages, so the system breakpoint covers them. The newest user
- *   mark writes this request's cache entry; the older one is the read point, where
- *   the previous request wrote its own tail, so the prefix is served from cache
- *   (Anthropic's "moving breakpoint" guidance). Anthropic folds tool results into
- *   user turns, so a long assistant/tool loop still leaves the previous tail as
- *   the second-latest user message; its ~20-block lookback tolerates a steer
- *   landing beside a tool result. Marks go on wire user messages, whose last block
- *   always accepts `cache_control`. Marks move as the tail
- *   advances; providers hash content, not the marker, so that never invalidates
- *   a cached prefix. A 1h write costs 2x input tokens (5m: 1.25x).
- */
-import type Anthropic from "@anthropic-ai/sdk";
+import type {
+  BetaContentBlockParam,
+  BetaOutputConfig,
+  BetaTextBlockParam,
+  BetaThinkingBlockBinding,
+  BetaThinkingConfigParam,
+  BetaTool,
+  BetaCacheControlEphemeral as CacheControl,
+  MessageCreateParamsStreaming,
+} from "@anthropic-ai/sdk/resources/beta/messages/messages.js";
 import type {
   ContentPart,
   GenerateRequest,
@@ -53,16 +22,24 @@ import type {
 import { wireMediaSource } from "../../domain/media.js";
 import { anthropicToolSchema } from "./tool-schema.js";
 
-type CacheControl = Anthropic.Messages.CacheControlEphemeral;
-
 /** The `cache_control` each supported lifetime, in seconds, is sent as. */
 const CACHE_CONTROL_BY_TTL = new Map<number, CacheControl>([
   [5 * 60, { type: "ephemeral", ttl: "5m" }],
   [60 * 60, { type: "ephemeral", ttl: "1h" }],
 ]);
 
-/** Reject, at gateway creation, a model whose explicit cache lifetimes this API cannot be sent. */
-export function assertCacheTtlsOnWire(model: Pick<ModelInfo, "id" | "promptCache">): void {
+export function assertModelOnWire(
+  model: Pick<ModelInfo, "id" | "promptCache" | "reasoning" | "maxOutputTokens">,
+): void {
+  const budget = model.reasoning.anthropicThinkingBudgetTokens;
+  if (
+    budget !== undefined &&
+    (!Number.isInteger(budget) || budget < 1024 || budget >= model.maxOutputTokens)
+  ) {
+    throw new Error(
+      `Thinking budget for ${model.id} must be an integer from 1024 to below maxOutputTokens`,
+    );
+  }
   const { kind, shortTtlSeconds, longTtlSeconds } = model.promptCache;
   if (kind !== "explicit") return;
   for (const ttl of [shortTtlSeconds, longTtlSeconds]) {
@@ -72,46 +49,58 @@ export function assertCacheTtlsOnWire(model: Pick<ModelInfo, "id" | "promptCache
   }
 }
 
-// ── Content part mapping ──────────────────────────────────────────
-//
-// Canonical ContentPart → Anthropic content blocks.
-// Extracts the Anthropic content-block union type from the SDK for type-safe
-// block construction. Reasoning parts are only replayed to matching
-// provider/model origins; media is an image or document block with a url/base64
-// source; tool_use/tool_result map directly.
-//
-
-type AnthropicContentBlock = Anthropic.MessageCreateParams["messages"][number] extends {
-  content: infer C;
-}
-  ? C extends Array<infer B>
-    ? B
-    : never
-  : never;
-
-function matchesReasoningOrigin(
-  part: Extract<ContentPart, { type: "reasoning" }>,
-  targetProviderId: string,
-  targetModelId: string,
-): boolean {
-  const origin = part.providerOptions?.meridian;
-  return origin?.provider === targetProviderId && origin?.model === targetModelId;
-}
+type AnthropicContentBlock = Extract<
+  BetaContentBlockParam,
+  {
+    type:
+      | "text"
+      | "image"
+      | "document"
+      | "tool_use"
+      | "tool_result"
+      | "thinking"
+      | "redacted_thinking";
+  }
+>;
+type MediaBlock = Extract<AnthropicContentBlock, { type: "image" | "document" }>;
+type WireMessage = { role: "user" | "assistant"; content: string | AnthropicContentBlock[] };
 
 type MapTarget = Pick<ModelInfo, "id" | "providerModelId" | "provider" | "wire">;
 
-function mapMediaToAnthropicBlock(part: MediaPart, target: MapTarget): AnthropicContentBlock {
+const INVALID_TOOL_ID_CHAR = /[^a-zA-Z0-9_-]/;
+
+function anthropicToolCallId(id: string): string {
+  if (id.length > 0 && id.length <= 64 && !INVALID_TOOL_ID_CHAR.test(id)) return id;
+  // Hash the original, not the prefix: truncation and replacement can both erase distinctions.
+  let hash = 0xcbf29ce484222325n;
+  for (let i = 0; i < id.length; i++) {
+    hash = BigInt.asUintN(64, (hash ^ BigInt(id.charCodeAt(i))) * 0x100000001b3n);
+  }
+  const prefix = id.slice(0, 47).replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `${prefix}_${hash.toString(16).padStart(16, "0")}`;
+}
+
+function mapMediaToAnthropicBlock(part: MediaPart, target: MapTarget): MediaBlock {
   const media = wireMediaSource(target, part);
   const source =
     "url" in media
       ? { type: "url" as const, url: media.url }
       : { type: "base64" as const, data: media.data, media_type: media.mediaType };
-  return { type: media.kind === "image" ? "image" : "document", source } as any;
+  return media.kind === "image"
+    ? {
+        type: "image",
+        source: source as Extract<AnthropicContentBlock, { type: "image" }>["source"],
+      }
+    : {
+        type: "document",
+        source: source as Extract<AnthropicContentBlock, { type: "document" }>["source"],
+      };
 }
 
 function mapContentPartToAnthropicBlock(
   part: ContentPart,
   target: MapTarget,
+  replayThinking: boolean,
 ): AnthropicContentBlock | null {
   switch (part.type) {
     case "text":
@@ -119,33 +108,34 @@ function mapContentPartToAnthropicBlock(
       return {
         type: "text" as const,
         text: part.text,
-      } as any;
+      };
     case "media":
       return mapMediaToAnthropicBlock(part, target);
     case "tool_use":
       return {
         type: "tool_use" as const,
-        id: part.toolCallId,
+        id: anthropicToolCallId(part.toolCallId),
         name: part.toolName,
         input: part.input,
-      } as any;
+      };
     case "tool_result":
       return mapToolResult(part, target);
     case "reasoning": {
-      if (!matchesReasoningOrigin(part, target.provider, target.id)) return null;
+      if (!replayThinking || part.providerOptions?.meridian?.provider !== target.provider)
+        return null;
       const anthropic = part.providerOptions?.anthropic;
       if (anthropic?.redacted === true && typeof anthropic.data === "string") {
         return {
           type: "redacted_thinking" as const,
           data: anthropic.data,
-        } as any;
+        };
       }
       if (typeof anthropic?.signature === "string" && anthropic.signature.length > 0) {
         return {
           type: "thinking" as const,
           thinking: part.text,
           signature: anthropic.signature,
-        } as any;
+        };
       }
       return null;
     }
@@ -177,10 +167,10 @@ function mapToolResult(part: ToolResultPart, target: MapTarget): AnthropicConten
     : text;
   return {
     type: "tool_result" as const,
-    tool_use_id: part.toolCallId,
+    tool_use_id: anthropicToolCallId(part.toolCallId),
     ...(content.length > 0 ? { content } : {}),
     is_error: part.isError ?? false,
-  } as any;
+  };
 }
 
 function textFromParts(parts: ContentPart[]): string {
@@ -190,33 +180,13 @@ function textFromParts(parts: ContentPart[]): string {
     .join("");
 }
 
-// ── Message mapping ───────────────────────────────────────────────
-//
-// Canonical Message → Anthropic MessageParam.
-// System messages are extracted separately. Tool messages become user messages
-// with tool_result blocks. Simple text-only messages use the string shorthand.
-// Consecutive same-role messages are merged to satisfy Anthropic's
-// alternating-role constraint.
-//
-
-/**
- * Order thinking blocks before other content in assistant messages.
- * Anthropic requires thinking/redacted_thinking blocks to precede
- * text and tool_use blocks in the content array.
- */
-function orderedAnthropicBlocks(blocks: AnthropicContentBlock[]): AnthropicContentBlock[] {
-  const isThinking = (block: AnthropicContentBlock) =>
-    block.type === "thinking" || block.type === "redacted_thinking";
-  return [...blocks.filter(isThinking), ...blocks.filter((block) => !isThinking(block))];
-}
-
-function mapMessage(message: Message, target: MapTarget): Anthropic.Messages.MessageParam | null {
-  // system messages are extracted separately
+function mapMessage(
+  message: Message,
+  target: MapTarget,
+  replayThinking: boolean,
+): WireMessage | null {
   if (message.role === "system") return null;
 
-  const role = message.role === "tool" ? ("user" as const) : (message.role as "user" | "assistant");
-
-  // Tool result messages → user message with tool_result blocks
   if (message.role === "tool") {
     const results = message.content.filter((p) => p.type === "tool_result");
     const blocks = [
@@ -227,45 +197,37 @@ function mapMessage(message: Message, target: MapTarget): Anthropic.Messages.Mes
         .flatMap((p) => p.content.filter((c) => c.type === "media"))
         .map((p) => mapMediaToAnthropicBlock(p, target)),
     ];
-    return blocks.length > 0 ? { role: "user", content: blocks as any } : null;
+    return blocks.length > 0 ? { role: "user", content: blocks } : null;
   }
 
-  // Simple text-only messages can use string shorthand
   const hasOnlyText = message.content.every((p) => p.type === "text");
   if (hasOnlyText && message.content.length > 0) {
     const text = textFromParts(message.content);
     if (text.length === 0) return null;
-    return { role, content: text };
+    return { role: message.role, content: text };
   }
 
   const blocks = message.content
-    .map((part) => mapContentPartToAnthropicBlock(part, target))
+    .map((part) => mapContentPartToAnthropicBlock(part, target, replayThinking))
     .filter((p): p is AnthropicContentBlock => p !== null);
-  return blocks.length > 0 ? { role, content: orderedAnthropicBlocks(blocks) as any } : null;
+  return blocks.length > 0 ? { role: message.role, content: blocks } : null;
 }
 
-function messageContentBlocks(
-  content: Anthropic.Messages.MessageParam["content"],
-): Anthropic.Messages.ContentBlockParam[] {
+function messageContentBlocks(content: WireMessage["content"]): AnthropicContentBlock[] {
   return typeof content === "string" ? [{ type: "text", text: content }] : [...content];
 }
 
-/**
- * Merge consecutive messages with the same role into a single message.
- * Anthropic requires strict alternation between user and assistant roles;
- * consecutive messages of the same role must be collapsed. Thinking blocks
- * in the merged assistant content are re-ordered to the front.
- */
-const EMPTY_THINKING = { type: "thinking" as const, thinking: "" } as AnthropicContentBlock;
+// DeepSeek accepts this placeholder without the signature the Claude SDK type requires.
+const EMPTY_THINKING = { type: "thinking", thinking: "" } as AnthropicContentBlock;
 
-function blockIsThinking(block: Anthropic.Messages.ContentBlockParam): boolean {
+function blockIsThinking(
+  block: AnthropicContentBlock,
+): block is Extract<AnthropicContentBlock, { type: "thinking" | "redacted_thinking" }> {
   return block.type === "thinking" || block.type === "redacted_thinking";
 }
 
 /** DeepSeek thinking mode (and Anthropic thinking) require thinking before tool_use. */
-function ensureThinkingBeforeToolUse(
-  messages: Anthropic.Messages.MessageParam[],
-): Anthropic.Messages.MessageParam[] {
+function ensureThinkingBeforeToolUse(messages: WireMessage[]): WireMessage[] {
   return messages.map((message) => {
     if (message.role !== "assistant") return message;
     const blocks = messageContentBlocks(message.content);
@@ -273,15 +235,13 @@ function ensureThinkingBeforeToolUse(
     if (!hasToolUse || blocks.some(blockIsThinking)) return message;
     return {
       ...message,
-      content: orderedAnthropicBlocks([EMPTY_THINKING, ...blocks]),
+      content: [EMPTY_THINKING, ...blocks],
     };
   });
 }
 
-function mergeConsecutiveSameRole(
-  messages: Anthropic.Messages.MessageParam[],
-): Anthropic.Messages.MessageParam[] {
-  const merged: Anthropic.Messages.MessageParam[] = [];
+function mergeConsecutiveSameRole(messages: WireMessage[]): WireMessage[] {
+  const merged: WireMessage[] = [];
 
   for (const message of messages) {
     const previous = merged.at(-1);
@@ -296,46 +256,40 @@ function mergeConsecutiveSameRole(
     ];
     merged[merged.length - 1] = {
       ...previous,
-      content:
-        previous.role === "assistant" ? (orderedAnthropicBlocks(content as any) as any) : content,
+      content,
     };
   }
 
   return merged;
 }
 
-// ── System prompt extraction ──────────────────────────────────────
-//
-// System messages are joined into the top-level `system` string; cache marking
-// turns it into a single marked text block (see `markCachePrefix`).
-//
-
 function extractSystem(messages: Message[]): string | undefined {
   const system = textFromParts(messages.flatMap((m) => (m.role === "system" ? m.content : [])));
   return system.length > 0 ? system : undefined;
 }
 
-// ── Cache marking ─────────────────────────────────────────────────
-
-/** Put `cacheControl` on the last block. Wire user messages are never empty and hold no thinking or empty-text block (both are dropped when mapped), so the last block can always carry it. */
+/** Thinking blocks cannot carry a cache mark. */
 function markLastBlock(
-  content: Anthropic.Messages.MessageParam["content"],
+  content: WireMessage["content"],
   cacheControl: CacheControl,
-): Anthropic.Messages.ContentBlockParam[] {
+): AnthropicContentBlock[] {
   const blocks = messageContentBlocks(content);
   const last = blocks.length - 1;
-  blocks[last] = { ...blocks[last], cache_control: cacheControl } as any;
+  const block = blocks[last];
+  if (!blockIsThinking(block)) {
+    blocks[last] = { ...block, cache_control: cacheControl };
+  }
   return blocks;
 }
 
 /** Mark the system prompt and the two most recent wire user messages. */
 function markCachePrefix(
   system: string | undefined,
-  messages: Anthropic.Messages.MessageParam[],
+  messages: WireMessage[],
   cacheControl: CacheControl,
 ): {
-  system: string | Anthropic.Messages.TextBlockParam[] | undefined;
-  messages: Anthropic.Messages.MessageParam[];
+  system: string | BetaTextBlockParam[] | undefined;
+  messages: WireMessage[];
 } {
   const marked = [...messages];
   let remaining = 2;
@@ -351,18 +305,7 @@ function markCachePrefix(
   };
 }
 
-// ── Tool mapping ──────────────────────────────────────────────────
-//
-// Canonical Tool[] → Anthropic ToolUnion[]. Function tools map to Anthropic
-// tools with input_schema. Tools are never cache-marked directly: Anthropic
-// renders tools before system before messages, so the system message's own
-// breakpoint already covers them (see the file header).
-//
-
-function mapTools(
-  tools: Tool[] | undefined,
-  projectSchema: boolean,
-): Anthropic.Messages.ToolUnion[] | undefined {
+function mapTools(tools: Tool[] | undefined, projectSchema: boolean): BetaTool[] | undefined {
   if (!tools?.length) return undefined;
 
   return tools.map((tool) => ({
@@ -370,15 +313,21 @@ function mapTools(
     description: tool.description,
     input_schema: (projectSchema
       ? anthropicToolSchema(tool.inputSchema)
-      : tool.inputSchema) as Anthropic.Messages.Tool.InputSchema,
+      : tool.inputSchema) as BetaTool.InputSchema,
   }));
 }
 
-// ── Public: build Anthropic params ────────────────────────────────
-//
-// Assembles the full MessageCreateParamsStreaming from a canonical
-// GenerateRequest. Always sets stream:true.
-//
+function mapThinking(
+  support: ModelInfo["reasoning"],
+  effort: string | undefined,
+): BetaThinkingConfigParam | undefined {
+  if (effort === "none") return { type: "disabled" };
+  const block_binding: BetaThinkingBlockBinding = { prefix_mismatch_behavior: "drop_block" };
+  if (support.anthropicThinkingBudgetTokens !== undefined) {
+    return { type: "enabled", budget_tokens: support.anthropicThinkingBudgetTokens, block_binding };
+  }
+  if (support.efforts.some((level) => level !== "none")) return { type: "adaptive", block_binding };
+}
 
 export function toAnthropicMessageParams(
   request: GenerateRequest,
@@ -394,22 +343,24 @@ export function toAnthropicMessageParams(
     | "projectToolSchema"
   >,
   call: ResolvedCall,
-): Anthropic.Messages.MessageCreateParamsStreaming {
+): MessageCreateParamsStreaming {
   // Only an explicit-cache model gets cache_control: DeepSeek, on this adapter, caches on its own.
   const cacheControl =
     model.promptCache.kind === "explicit" && call.cacheTtlSeconds !== null
       ? CACHE_CONTROL_BY_TTL.get(call.cacheTtlSeconds)
       : undefined;
+  const effort = call.reasoning === "default" ? undefined : call.reasoning.effort;
+  const thinking = mapThinking(model.reasoning, effort);
+  const replayThinking = thinking?.type !== "disabled";
   const tools = mapTools(request.tools, model.projectToolSchema === true);
   const messages = mergeConsecutiveSameRole(
     request.messages
-      .map((message) => mapMessage(message, model))
-      .filter((m): m is Anthropic.Messages.MessageParam => m !== null),
+      .map((message) => mapMessage(message, model, replayThinking))
+      .filter((m): m is WireMessage => m !== null),
   );
 
-  const effort = call.reasoning === "default" ? undefined : call.reasoning.effort;
   const repaired =
-    model.reasoning.thinksByDefault && effort !== "none"
+    model.reasoning.thinksByDefault && replayThinking
       ? ensureThinkingBeforeToolUse(messages)
       : messages;
   const plainSystem = extractSystem(request.messages);
@@ -425,8 +376,8 @@ export function toAnthropicMessageParams(
     ...(system !== undefined ? { system } : {}),
     ...(tools ? { tools } : {}),
     ...(effort !== undefined && effort !== "none"
-      ? { output_config: { effort: effort as "high" } }
+      ? { output_config: { effort: effort as BetaOutputConfig["effort"] } }
       : {}),
-    ...(effort === "none" ? { thinking: { type: "disabled" as const } } : {}),
+    ...(thinking ? { thinking } : {}),
   };
 }
