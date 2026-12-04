@@ -20,6 +20,10 @@ package; each part is a subpath entry with its source in `src/<part>/`:
   model wrote, run once with host functions) and a QuickJS-in-WebAssembly runner in a worker
   thread. Read its [AGENTS.md](src/script/AGENTS.md) and
   [.context](src/script/.context/CONTEXT.md) before changing it.
+- `src/sandbox` (`./sandbox`, `./sandbox/local`, `./sandbox/testing`): the sandbox port (a Linux
+  machine a host creates, runs commands in and ends), an unisolated local backend, and the
+  conformance suite with an in-memory fake. Read its [AGENTS.md](src/sandbox/AGENTS.md) and
+  [.context](src/sandbox/.context/CONTEXT.md) before changing it.
 - `src/web` (`./web`, `./web/chain`, `./web/public-fetch`, `./web/search`, `./web/read`,
   `./web/testing`): provider-swappable search, public HTTP page reading and hosted fallbacks.
   Read its [AGENTS.md](src/web/AGENTS.md) and [.context](src/web/.context/CONTEXT.md) before changing it.

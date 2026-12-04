@@ -6,7 +6,7 @@ host hands it (`globals`) and returns one JSON value. It has no files, network, 
 `ScriptResult` the host shows the model (`returned`, `threw`, `timed_out`, `too_large`, `aborted`,
 `unavailable`) and never throws for what the script did. A script's calls can have effects, so no
 result kind is retried. The first user is MCP code mode in Meridian Flow. A sandbox (a Linux
-machine) is a different port, not built here.
+machine) is a different port, `./sandbox`.
 
 ## The QuickJS runner
 

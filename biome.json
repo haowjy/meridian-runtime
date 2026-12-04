@@ -66,6 +66,39 @@
       }
     },
     {
+      "includes": ["src/sandbox/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "../gateway",
+                      "../gateway/*",
+                      "../../gateway",
+                      "../../gateway/*",
+                      "../mcp",
+                      "../mcp/*",
+                      "../../mcp",
+                      "../../mcp/*",
+                      "../script",
+                      "../script/*",
+                      "../../script",
+                      "../../script/*"
+                    ],
+                    "message": "./sandbox imports nothing from the package's other parts."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["src/mcp/gateway-types.test.ts"],
       "linter": { "rules": { "style": { "noRestrictedImports": "off" } } }
     },
