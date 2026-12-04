@@ -8,6 +8,10 @@ package; each part is a subpath entry with its source in `src/<part>/`:
   streaming port over Anthropic, OpenAI, Gemini and OpenAI-compatible providers. Read its
   [AGENTS.md](src/gateway/AGENTS.md) and
   [.context](src/gateway/.context/CONTEXT.md) before changing it.
+- `src/loop` (`./loop`): the contract for running an agent, shared by the built-in loop and
+  external harnesses (Claude, Codex): its events, the resume-or-rebuild decision for a new run, and
+  a minimal model/tools loop over host-supplied seams. Read its [AGENTS.md](src/loop/AGENTS.md) and
+  [.context](src/loop/.context/CONTEXT.md) before changing it.
 - `src/mcp` (`./mcp`): a client for MCP servers over stdio and Streamable HTTP, with the pure
   functions that pin a server's tools and turn them and replies into what a model reads. Imports
   nothing from the gateway. Read its [AGENTS.md](src/mcp/AGENTS.md) and
