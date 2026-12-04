@@ -1,0 +1,48 @@
+# Sandbox
+
+A **sandbox** is a Linux machine from a provider: a host creates one from a `SandboxSpec`, runs
+commands in it (`exec`), reads and writes its files, lists the live ones by label and ends them.
+The port is Voluma's, generalised (labels instead of a run id, `list`, `readFile`,
+`listDirectory`, options on `destroy`); the design is
+[sandbox/design/DESIGN.md](https://github.com/haowjy/meridian-flow-docs/blob/main/work/harness-runtime-byo/sandbox/design/DESIGN.md#running-a-sandbox).
+Flow's `SandboxHost` (which sandbox a writer gets, when it starts and is reclaimed) is built on
+top of this port in Flow, not here. The package refuses nothing itself: no quota, no image
+allowlist, no rule about commands; `create` rejects with the provider's own error.
+
+## What every backend keeps
+
+- **A command is a stream that ends in one exit chunk.** It runs under `bash -c` in its own
+  process group. A timeout exits 124, the caller's signal 143 and the sandbox ending 137, and each
+  kills the whole group, as does a reader that stops early: `return()` resolves only once the
+  command has stopped. `runCommand` in `command.ts` holds these rules for every backend here.
+- **`SandboxEndedError` means nothing ran.** `exec`, `writeFile`, `readFile` and `listDirectory`
+  throw it once `destroy` was called, so the host may use another sandbox. `exec`'s surfaces when
+  the stream is first read, because a remote backend only learns it then.
+- **`exitCode()` never throws.** Null while the sandbox runs; a number once it ended, including
+  for a sandbox the backend has forgotten. `destroy` asks for the end and waits for it;
+  `wait: false` returns once asked, and a signal stops the wait, never the ending.
+
+## The local backend
+
+`createUnisolatedLocalBackend` gives no isolation: commands are child processes of the host, as
+its user, with its environment and network. It is for development, tests and a runner on the
+user's own machine. Each sandbox is a temporary directory and sandbox paths map inside it, but a
+command sees the host's filesystem, so it reaches its mounts by paths relative to `workdir`. A
+mount is an empty directory (the bucket `prefix` is not read); a `read-only` one refuses
+`writeFile` and is `chmod 555`, which root ignores.
+
+Two things a cold reader would get wrong:
+
+- The extra variables go in through the `env` program (`env K=V bash -c ...`), so the package
+  never reads `process.env` to merge them; the child inherits the rest.
+- Killing sends SIGTERM to the group, then SIGKILL after two seconds only if the command still
+  holds its output open. Once its output has closed the group may be gone and its id reused by an
+  unrelated process, so nothing is sent after that.
+
+## The fake
+
+`createFakeSandboxBackend` keeps files in memory and runs commands through a `FakeExec`, by
+default `fakeShell`: `;`, `&`, `( ... )`, `echo` with `>&2` or `> file`, `sleep` and `exit`, no
+quoting or variables. The conformance suite writes its commands in exactly that part of bash so
+the fake can pass it; a case that needs more teaches `fakeShell` the command. A product test that
+needs other output passes its own `exec`.
