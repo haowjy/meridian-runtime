@@ -54,8 +54,7 @@ export function resolveRunnerStart(
     return { mode: "project", reason: "runner_changed" };
   if (targetRunner === "loop") return { mode: "resume" };
 
-  if (!SETTLED_STATUSES.has(prev.status))
-    return { mode: "project", reason: "missing_session_ref" };
+  if (!SETTLED_STATUSES.has(prev.status)) return { mode: "project", reason: "missing_session_ref" };
   const ref = prev.externalSessionRef;
   if (!ref) return { mode: "project", reason: "missing_session_ref" };
   if (ref.harness !== targetRunner || ref.throughTurnId !== prev.id)
