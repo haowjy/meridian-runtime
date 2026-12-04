@@ -79,12 +79,15 @@ async function createSandbox(dir: string, spec: SandboxSpec, forget: () => void)
   };
   const end = () => {
     ending ??= (async () => {
-      clearTimeout(lifetime);
-      await Promise.all([...running].map((stop) => stop(KILLED)));
-      for (const mount of readOnly) await chmod(local(mount.path), 0o755).catch(() => {});
-      await rm(dir, { recursive: true, force: true });
-      exitCode = KILLED;
-      forget();
+      try {
+        clearTimeout(lifetime);
+        await Promise.all([...running].map((stop) => stop(KILLED)));
+        for (const mount of readOnly) await chmod(local(mount.path), 0o755).catch(() => {});
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+      } finally {
+        exitCode = KILLED;
+        forget();
+      }
     })();
     return ending;
   };
@@ -142,6 +145,7 @@ async function createSandbox(dir: string, spec: SandboxSpec, forget: () => void)
     },
     async writeFile(path, bytes, signal) {
       assertLive();
+      signal?.throwIfAborted();
       const target = posix.resolve("/", path);
       if (mountOf(mounts, target)?.access === "read-only") {
         throw new Error(`${target} is in a read-only mount`);
@@ -151,6 +155,7 @@ async function createSandbox(dir: string, spec: SandboxSpec, forget: () => void)
     },
     async readFile(path, { maxBytes, signal }) {
       assertLive();
+      signal?.throwIfAborted();
       const file = local(path);
       const info = await stat(file).catch(missingAsUndefined);
       if (!info?.isFile()) return { ok: false, reason: "missing" };
@@ -179,7 +184,9 @@ async function createSandbox(dir: string, spec: SandboxSpec, forget: () => void)
 /** The innermost mount holding `path`. */
 function mountOf(mounts: SandboxMount[], path: string): SandboxMount | undefined {
   return mounts
-    .filter((mount) => path === mount.path || path.startsWith(`${mount.path}/`))
+    .filter(
+      (mount) => mount.path === "/" || path === mount.path || path.startsWith(`${mount.path}/`),
+    )
     .sort((a, b) => b.path.length - a.path.length)[0];
 }
 

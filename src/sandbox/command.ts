@@ -34,17 +34,6 @@ export async function* runCommand(
   const command = start(push);
   let reason: number | undefined;
   let finished = false;
-  const settled = command.done.then(
-    (code) => {
-      finished = true;
-      push({ type: "exit", code: reason ?? code });
-    },
-    (error: unknown) => {
-      finished = true;
-      failure = { error };
-      wake();
-    },
-  );
   const stop: StopCommand = (code) => {
     reason ??= code;
     if (!finished) command.kill();
@@ -52,6 +41,24 @@ export async function* runCommand(
   };
   const onAbort = () => void stop(143);
   const timer = setTimeout(() => void stop(124), timerMs(request.timeoutSeconds));
+  const cleanup = () => {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+    running.delete(stop);
+  };
+  const settled = command.done.then(
+    (code) => {
+      finished = true;
+      cleanup();
+      push({ type: "exit", code: reason ?? code });
+    },
+    (error: unknown) => {
+      finished = true;
+      cleanup();
+      failure = { error };
+      wake();
+    },
+  );
   running.add(stop);
   if (signal?.aborted) onAbort();
   else signal?.addEventListener("abort", onAbort, { once: true });
@@ -71,9 +78,7 @@ export async function* runCommand(
       }
     }
   } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener("abort", onAbort);
-    running.delete(stop);
+    cleanup();
     await stop(KILLED);
   }
 }

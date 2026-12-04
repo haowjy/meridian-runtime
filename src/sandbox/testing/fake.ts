@@ -127,7 +127,7 @@ function createSandbox(spec: SandboxSpec, run: FakeExec, forget: () => void): Fa
       signal?.throwIfAborted();
       const target = absolute(path);
       const mount = mounts
-        .filter((m) => target === m.path || target.startsWith(`${m.path}/`))
+        .filter((m) => m.path === "/" || target === m.path || target.startsWith(`${m.path}/`))
         .sort((a, b) => b.path.length - a.path.length)[0];
       if (mount?.access === "read-only") throw new Error(`${target} is in a read-only mount`);
       if (dirs.has(target)) throw new Error(`${target} is a directory`);
