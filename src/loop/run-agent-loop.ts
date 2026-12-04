@@ -67,5 +67,5 @@ export async function runAgentLoop<TStep, TResponse, TToolCall, TOutcome>(
 export function createLoopRunner<TInput, TStep, TResponse, TToolCall, TOutcome>(
   factory: (input: TInput) => AgentLoopConfig<TStep, TResponse, TToolCall, TOutcome>,
 ): AgentRunner<TInput, TOutcome> {
-  return { kind: "loop", run: (input) => runAgentLoop(factory(input)) };
+  return { kind: "loop", run: async (input) => runAgentLoop(factory(input)) };
 }

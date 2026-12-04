@@ -84,6 +84,33 @@ describe("resolveRunnerStart", () => {
     });
   });
 
+  it("projects after a non-forgotten cancelled or error turn instead of resuming an earlier session", () => {
+    expect(
+      resolveRunnerStart(
+        [
+          user("u1"),
+          claude("a1"),
+          user("u2"),
+          claude("a2", { status: "cancelled", externalSessionRef: null }),
+          user("u3"),
+        ],
+        "claude",
+      ),
+    ).toEqual({ mode: "project", reason: "missing_session_ref" });
+    expect(
+      resolveRunnerStart(
+        [user("u1"), claude("a1"), user("u2"), assistant("a2", { status: "error" }), user("u3")],
+        "claude",
+      ),
+    ).toEqual({ mode: "project", reason: "runner_changed" });
+    expect(
+      resolveRunnerStart(
+        [user("u1"), claude("a1", { status: "cancelled", externalSessionRef: null }), user("u2")],
+        "claude",
+      ),
+    ).toEqual({ mode: "project", reason: "missing_session_ref" });
+  });
+
   it("projects when the session went on past this branch", () => {
     const turns = [claude("a1")];
     expect(
