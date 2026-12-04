@@ -11,22 +11,23 @@ Node 22 or newer, ESM only.
 
 ## Entries
 
-| Entry                                        | What it is                                                                                                                                                                 |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@meridian-flow/runtime/gateway`             | One streaming `Gateway` over Anthropic, OpenAI, Gemini and OpenAI-compatible providers: retries, deadlines, usage normalization and a credential per call.                 |
-| `@meridian-flow/runtime/gateway/shapes`      | The gateway's usage, provider-error and JSON types. No Node built-ins and no SDKs, so a browser bundle can import them.                                                    |
-| `@meridian-flow/runtime/gateway/mock`        | A mock provider server for tests and local development (needs `node:http`).                                                                                                |
-| `@meridian-flow/runtime/gateway/mock-script` | The zod schemas of the mock's scripts.                                                                                                                                     |
-| `@meridian-flow/runtime/mcp`                 | A client for MCP servers over stdio and Streamable HTTP: list, call and check, with replies read off the wire, plus pure functions that pin tools for a model. Needs Node. |
-| `@meridian-flow/runtime/script`              | The script port: JavaScript a model wrote, run once with host functions, returning one JSON value. No Node built-ins.                                                      |
-| `@meridian-flow/runtime/script/quickjs`      | `createQuickJsRunner`: runs a script in QuickJS compiled to WebAssembly, in a worker thread (Node 22 or newer).                                                            |
-| `@meridian-flow/runtime/script/testing`      | The conformance suite every script runner passes, and a scripted fake runner (needs `vitest`).                                                                             |
-| `@meridian-flow/runtime/web`                 | Search and page-reading contracts, provider errors and attempt records. No Node built-ins.                                                                                 |
-| `@meridian-flow/runtime/web/chain`           | Run ordered providers with per-provider cooldowns. No Node built-ins.                                                                                                      |
-| `@meridian-flow/runtime/web/public-fetch`    | Fetch public URLs with DNS and redirect checks. Needs Node.                                                                                                                |
-| `@meridian-flow/runtime/web/search`          | Search through TinySearch, DeepSeek, Parallel or Exa. No Node built-ins.                                                                                                   |
-| `@meridian-flow/runtime/web/read`            | Read HTML or Markdown, download PDFs and raster images, or fall back to TinyFetch, Exa Contents or Parallel Extract. Needs Node.                                           |
-| `@meridian-flow/runtime/web/testing`         | Fake search providers, fetch providers and readers. No Node built-ins.                                                                                                     |
+| Entry                                        | What it is                                                                                                                                                                                         |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@meridian-flow/runtime/gateway`             | One streaming `Gateway` over Anthropic, OpenAI, Gemini and OpenAI-compatible providers: retries, deadlines, usage normalization and a credential per call.                                         |
+| `@meridian-flow/runtime/gateway/shapes`      | The gateway's usage, provider-error and JSON types. No Node built-ins and no SDKs, so a browser bundle can import them.                                                                            |
+| `@meridian-flow/runtime/gateway/mock`        | A mock provider server for tests and local development (needs `node:http`).                                                                                                                        |
+| `@meridian-flow/runtime/gateway/mock-script` | The zod schemas of the mock's scripts.                                                                                                                                                             |
+| `@meridian-flow/runtime/loop`                | The agent-run contract shared by the built-in loop and external harnesses: `RuntimeEvent`, `AgentRunner`, `resolveRunnerStart` (resume or rebuild context), and `runAgentLoop`. No Node built-ins. |
+| `@meridian-flow/runtime/mcp`                 | A client for MCP servers over stdio and Streamable HTTP: list, call and check, with replies read off the wire, plus pure functions that pin tools for a model. Needs Node.                         |
+| `@meridian-flow/runtime/script`              | The script port: JavaScript a model wrote, run once with host functions, returning one JSON value. No Node built-ins.                                                                              |
+| `@meridian-flow/runtime/script/quickjs`      | `createQuickJsRunner`: runs a script in QuickJS compiled to WebAssembly, in a worker thread (Node 22 or newer).                                                                                    |
+| `@meridian-flow/runtime/script/testing`      | The conformance suite every script runner passes, and a scripted fake runner (needs `vitest`).                                                                                                     |
+| `@meridian-flow/runtime/web`                 | Search and page-reading contracts, provider errors and attempt records. No Node built-ins.                                                                                                         |
+| `@meridian-flow/runtime/web/chain`           | Run ordered providers with per-provider cooldowns. No Node built-ins.                                                                                                                              |
+| `@meridian-flow/runtime/web/public-fetch`    | Fetch public URLs with DNS and redirect checks. Needs Node.                                                                                                                                        |
+| `@meridian-flow/runtime/web/search`          | Search through TinySearch, DeepSeek, Parallel or Exa. No Node built-ins.                                                                                                                           |
+| `@meridian-flow/runtime/web/read`            | Read HTML or Markdown, download PDFs and raster images, or fall back to TinyFetch, Exa Contents or Parallel Extract. Needs Node.                                                                   |
+| `@meridian-flow/runtime/web/testing`         | Fake search providers, fetch providers and readers. No Node built-ins.                                                                                                                             |
 
 The package reads no environment variable: keys, URLs and policy come in through config or the call.
 
