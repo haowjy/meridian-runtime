@@ -55,7 +55,7 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
     const shown = parent === "";
     switch (parsed.type) {
       case "stream_event":
-        return streamEvent(parsed.event as BetaRawMessageStreamEvent, parent, shown);
+        return isStreamEvent(parsed.event) ? streamEvent(parsed.event, parent, shown) : [];
       case "assistant":
         return shown ? toolStarts(parsed.message) : [];
       case "user":
@@ -78,15 +78,25 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
     parent: string,
     shown: boolean,
   ): RuntimeEvent[] => {
+    const events: RuntimeEvent[] = [];
     if (event.type === "message_start") {
-      calls.set(parent, createStreamAccumulator(event.message.model, "anthropic", false));
+      const model = (event as { message?: { model?: unknown } }).message?.model;
+      if (typeof model !== "string") return [];
+      const prior = calls.get(parent);
+      if (prior) {
+        events.push({
+          type: "response.completed",
+          response: { ...buildGenerateResult(prior), finishReason: null },
+        });
+      }
+      calls.set(parent, createStreamAccumulator(model, "anthropic", false));
     }
     const acc = calls.get(parent);
-    if (!acc) return [];
+    if (!acc) return events;
     const deltas = [...eventsFromAnthropicStreamEvent(event, acc)];
-    const events: RuntimeEvent[] = shown
-      ? deltas.map((delta) => ({ type: "stream", event: delta }))
-      : [];
+    if (shown) {
+      for (const delta of deltas) events.push({ type: "stream", event: delta });
+    }
     if (event.type === "message_stop") {
       calls.delete(parent);
       events.push({ type: "response.completed", response: buildGenerateResult(acc) });
@@ -153,6 +163,14 @@ function parseFrame(line: string): Frame | undefined {
   return typeof value === "object" && value !== null && typeof (value as Frame).type === "string"
     ? (value as Frame)
     : undefined;
+}
+
+function isStreamEvent(value: unknown): value is BetaRawMessageStreamEvent {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as { type?: unknown }).type === "string"
+  );
 }
 
 function blocks(message: unknown): Frame[] {

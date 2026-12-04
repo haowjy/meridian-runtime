@@ -50,5 +50,9 @@ function patchedFiles(patch: string): string {
 
 function clip(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
-  return line.length > MAX_SUBJECT ? `${line.slice(0, MAX_SUBJECT - 1)}…` : line;
+  if (line.length <= MAX_SUBJECT) return line;
+  let end = MAX_SUBJECT - 1;
+  const code = line.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  return `${line.slice(0, end)}…`;
 }
