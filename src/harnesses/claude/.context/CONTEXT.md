@@ -1,0 +1,37 @@
+# Claude harness
+
+The host decides how a turn starts (`resolveRunnerStart`), projects history when it must
+(`projectHistoryForRunner`), and hands the runner a sandbox and paths in it. The runner runs
+`claude -p` once and reports what happened.
+
+## Rules the runner keeps
+
+- **Config and home are separate inputs.** `cliConfigDir` becomes `CLAUDE_CONFIG_DIR` (the CLI's
+  login and settings), `mountHomeDir` becomes `HOME` (what the agent sees). The host checkpoints
+  and mounts them differently, so the runner never derives one from the other.
+- **The CLI's own tools are off by default** (`Edit`, `Write`, `Read`, `Bash`, `Agent`, `Task`):
+  the host's MCP server, loaded with `--strict-mcp-config`, gives the agent its tools instead.
+- **A session ref only on a clean run.** `turn.completed` always names the runner, so the next
+  start knows a Claude turn came last; it carries `externalSessionRef` only when the CLI ended with
+  a successful `result` and exit 0. A cancelled or failed run leaves none, and the next run
+  projects instead of resuming a session in an unknown state.
+- **Every model call is metered**, cut-off ones included: each call is a run of raw Anthropic
+  stream events, folded by the gateway's accumulator into one `response.completed`, so usage keeps
+  the 5-minute/1-hour cache-write split (`cacheWriteLongTokens`). A call still open when the
+  command ends is settled with the usage it reported so far and a null finish reason. A
+  subagent's calls are metered but their text and tools are not shown.
+- **The prompt goes in on stdin**, from variables of at most 32,768 UTF-16 units: Linux refuses a
+  single argument or variable over 128 KiB, and a projected history passes that. The variables are
+  unset before `claude` starts so nothing it runs inherits them. All of the arguments and variables
+  together are still bounded by the system's limit (about 2 MiB on Linux).
+
+## Not yet
+
+- `run.suspended` for `ask_user`: the CLI has no way to stop for an answer yet; the design is the
+  host's MCP server's to make.
+- The CLI's `result` usage is not read: per-call stream usage is what the runner meters. Whether the
+  CLI makes calls outside the stream (its own compaction or title calls) is to be checked on a live
+  run before billing, together with the cache-write split.
+
+Tests: `claude.test.ts` (the parser, and the runner against the local backend with a fake
+`claude` script).

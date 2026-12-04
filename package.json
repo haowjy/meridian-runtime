@@ -1,7 +1,7 @@
 {
   "name": "@meridian-flow/runtime",
   "version": "0.11.3",
-  "description": "What an AI product needs to run models: a model gateway, an agent loop contract, MCP client, script runner, sandbox port, and provider-swappable web search and reading.",
+  "description": "What an AI product needs to run models: a model gateway, an agent loop contract, history projection, a Claude Code harness, MCP client, script runner, sandbox port, and provider-swappable web search and reading.",
   "keywords": [
     "llm",
     "ai",
@@ -52,6 +52,14 @@
     "./loop": {
       "types": "./dist/loop/index.d.ts",
       "default": "./dist/loop/index.js"
+    },
+    "./history": {
+      "types": "./dist/history/index.d.ts",
+      "default": "./dist/history/index.js"
+    },
+    "./harnesses/claude": {
+      "types": "./dist/harnesses/claude/index.d.ts",
+      "default": "./dist/harnesses/claude/index.js"
     },
     "./mcp": {
       "types": "./dist/mcp/index.d.ts",
@@ -111,6 +119,8 @@
       "./gateway",
       "./gateway/shapes",
       "./loop",
+      "./history",
+      "./harnesses/claude",
       "./script",
       "./sandbox",
       "./web",
