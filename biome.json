@@ -99,6 +99,72 @@
       }
     },
     {
+      "includes": ["src/history/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*"],
+                    "message": "./history reaches browser bundles: no Node built-ins."
+                  },
+                  {
+                    "group": [
+                      "../sandbox",
+                      "../sandbox/*",
+                      "../mcp",
+                      "../mcp/*",
+                      "../script",
+                      "../script/*",
+                      "../web",
+                      "../web/*",
+                      "../harnesses",
+                      "../harnesses/*"
+                    ],
+                    "message": "./history imports only ./loop and the gateway's types."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/harnesses/**", "!**/*.test.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["node:*"],
+                    "message": "A harness runs its CLI through the Sandbox port: no Node built-ins."
+                  },
+                  {
+                    "group": [
+                      "../../mcp",
+                      "../../mcp/*",
+                      "../../script",
+                      "../../script/*",
+                      "../../web",
+                      "../../web/*"
+                    ],
+                    "message": "A harness imports only ./loop, ./sandbox, ./history and the gateway."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
       "includes": ["src/mcp/gateway-types.test.ts"],
       "linter": { "rules": { "style": { "noRestrictedImports": "off" } } }
     },

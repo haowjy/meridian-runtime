@@ -14,7 +14,7 @@ rebuilding). Forgotten turns (`forgottenByTurnId`) do not count.
 
 - No such turn: `fresh`.
 - Another runner wrote it: `project`, since that runner's state is not ours to resume. The host
-  rebuilds the context from stored history.
+  rebuilds the context from stored history with `projectHistoryForRunner` (`./history`).
 - The loop resumes from stored history itself, so `loop` → `loop` is always `resume`.
 - A harness resumes its own session only if the turn's `externalSessionRef` names that harness
   and ends at that very turn (`throughTurnId === turn.id`). A ref ending elsewhere means turns

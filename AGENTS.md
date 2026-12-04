@@ -12,6 +12,13 @@ package; each part is a subpath entry with its source in `src/<part>/`:
   external harnesses (Claude, Codex): its events, the resume-or-rebuild decision for a new run, and
   a minimal model/tools loop over host-supplied seams. Read its [AGENTS.md](src/loop/AGENTS.md) and
   [.context](src/loop/.context/CONTEXT.md) before changing it.
+- `src/history` (`./history`): `projectHistoryForRunner`, the pure, byte-deterministic rendering
+  of stored turns for the runner about to run (loop messages or an external harness's transcript).
+  Read its [AGENTS.md](src/history/AGENTS.md) and [.context](src/history/.context/CONTEXT.md)
+  before changing it.
+- `src/harnesses/claude` (`./harnesses/claude`): an `AgentRunner` over unmodified `claude -p`
+  inside any `Sandbox`. Read its [AGENTS.md](src/harnesses/claude/AGENTS.md) and
+  [.context](src/harnesses/claude/.context/CONTEXT.md) before changing it.
 - `src/mcp` (`./mcp`): a client for MCP servers over stdio and Streamable HTTP, with the pure
   functions that pin a server's tools and turn them and replies into what a model reads. Imports
   nothing from the gateway. Read its [AGENTS.md](src/mcp/AGENTS.md) and
