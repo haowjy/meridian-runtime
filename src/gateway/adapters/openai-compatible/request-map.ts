@@ -81,8 +81,10 @@ function mapContentParts(parts: ContentPart[], target: MediaTarget): string | Ch
 function mapSystemMessage(
   message: Message,
 ): OpenAI.Chat.Completions.ChatCompletionMessageParam | null {
-  const text = textFromParts(message.content.filter((p) => p.type === "text" && p.text.length > 0));
-  return text ? { role: "system", content: text } : null;
+  const parts = message.content
+    .filter((p): p is TextPart => p.type === "text" && p.text.length > 0)
+    .map((p) => p.text);
+  return parts.length > 0 ? { role: "system", content: parts.join("\n\n") } : null;
 }
 
 function hasContent(

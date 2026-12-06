@@ -241,10 +241,12 @@ lifetime so no mark is sent (OpenAI still keeps its 30m default; the gateway can
 `longCacheWrites` is true when the request is long and the two lifetimes differ; when a provider omits the
 cache-write split by lifetime, adapters attribute all writes to the lifetime the request asked for.
 
-Only `explicit` offerings get `cache_control`. The Anthropic adapter marks the last system
-block and the last block of the two most recent wire `user` messages (tool results are user
-turns there). Wire user messages never carry thinking blocks. DeepSeek gets no marks and keeps
-a joined `system` string. The request carries no marks of its own, so every
+Only `explicit` offerings get `cache_control`. Within Anthropic's 4-breakpoint limit, the Anthropic
+adapter marks the last tool definition (when tools are present), the first system text block
+(leaving any subsequent dynamic system blocks unmarked so a static agent prompt caches across
+chats), and the last block of the two most recent wire `user` messages (tool results are user turns
+there). Wire user messages never carry thinking blocks. DeepSeek gets no marks and keeps a joined
+`system` string (`"\n\n"` between blocks). The request carries no marks of its own, so every
 Anthropic-format request is marked the same way.
 
 `Usage.cacheWriteLongTokens` (Anthropic's `cache_creation.ephemeral_1h_input_tokens`; OpenAI's
