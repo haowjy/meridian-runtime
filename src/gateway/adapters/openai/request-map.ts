@@ -257,9 +257,11 @@ function flattenAssistantToolCalls(
  */
 
 function extractInstructions(messages: Message[]): string | undefined {
-  const systemMessages = messages.filter((m) => m.role === "system");
-  if (systemMessages.length === 0) return undefined;
-  return systemMessages.map((m) => textFromParts(m.content)).join("\n");
+  const blocks = messages
+    .flatMap((m) => (m.role === "system" ? m.content : []))
+    .filter((p): p is { type: "text"; text: string } => p.type === "text" && p.text.length > 0)
+    .map((p) => p.text);
+  return blocks.length > 0 ? blocks.join("\n\n") : undefined;
 }
 
 // ── Tool mapping ──────────────────────────────────────────────────

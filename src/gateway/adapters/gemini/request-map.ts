@@ -217,10 +217,10 @@ export function toGeminiParams(
   skipValidator = true,
 ): GeminiParams {
   const system = request.messages
-    .filter((m) => m.role === "system")
-    .map((m) => textOf(m.content))
-    .filter((text) => text.length > 0)
-    .join("\n");
+    .flatMap((m) => (m.role === "system" ? m.content : []))
+    .filter((p): p is TextPart => p.type === "text" && p.text.length > 0)
+    .map((p) => p.text)
+    .join("\n\n");
   return {
     model: model.providerModelId ?? model.id,
     contents: mapContents(request.messages, model, skipValidator),

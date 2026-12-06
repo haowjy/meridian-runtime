@@ -273,9 +273,11 @@ function mergeConsecutiveSameRole(messages: WireMessage[]): WireMessage[] {
   return merged;
 }
 
-function extractSystem(messages: Message[]): string | undefined {
-  const system = textFromParts(messages.flatMap((m) => (m.role === "system" ? m.content : [])));
-  return system.length > 0 ? system : undefined;
+function extractSystemBlocks(messages: Message[]): string[] {
+  return messages
+    .flatMap((m) => (m.role === "system" ? m.content : []))
+    .filter((p): p is TextPart => p.type === "text" && p.text.length > 0)
+    .map((p) => p.text);
 }
 
 /** Thinking blocks cannot carry a cache mark. */
@@ -292,15 +294,38 @@ function markLastBlock(
   return blocks;
 }
 
-/** Mark the system prompt and the two most recent wire user messages. */
+/**
+ * Mark up to 4 cache breakpoints within Anthropic's limit:
+ * 1. Last tool definition (shared across chats with the same tool surface).
+ * 2. First system block (static agent prompt); later system blocks carry per-chat context unmarked.
+ * 3. Last block of the two most recent wire user messages.
+ */
 function markCachePrefix(
-  system: string | undefined,
+  tools: BetaTool[] | undefined,
+  systemBlocks: readonly string[],
   messages: WireMessage[],
   cacheControl: CacheControl,
 ): {
-  system: string | BetaTextBlockParam[] | undefined;
+  tools: BetaTool[] | undefined;
+  system: BetaTextBlockParam[] | undefined;
   messages: WireMessage[];
 } {
+  let markedTools = tools;
+  if (tools && tools.length > 0) {
+    markedTools = [...tools];
+    const last = markedTools.length - 1;
+    markedTools[last] = { ...markedTools[last], cache_control: cacheControl };
+  }
+
+  const system: BetaTextBlockParam[] | undefined =
+    systemBlocks.length > 0
+      ? systemBlocks.map((text, index) =>
+          index === 0
+            ? { type: "text", text, cache_control: cacheControl }
+            : { type: "text", text },
+        )
+      : undefined;
+
   const marked = [...messages];
   let remaining = 2;
   for (let index = marked.length - 1; index >= 0 && remaining > 0; index--) {
@@ -310,7 +335,8 @@ function markCachePrefix(
     marked[index] = { ...message, content: markLastBlock(message.content, cacheControl) };
   }
   return {
-    system: system && [{ type: "text", text: system, cache_control: cacheControl }],
+    tools: markedTools,
+    system,
     messages: marked,
   };
 }
@@ -372,10 +398,18 @@ export function toAnthropicMessageParams(
     model.reasoning.thinksByDefault && thinking?.type !== "disabled"
       ? ensureThinkingBeforeToolUse(messages)
       : messages;
-  const plainSystem = extractSystem(request.messages);
-  const { system, messages: wireMessages } = cacheControl
-    ? markCachePrefix(plainSystem, repaired, cacheControl)
-    : { system: plainSystem, messages: repaired };
+  const systemBlocks = extractSystemBlocks(request.messages);
+  const {
+    tools: wireTools,
+    system,
+    messages: wireMessages,
+  } = cacheControl
+    ? markCachePrefix(tools, systemBlocks, repaired, cacheControl)
+    : {
+        tools,
+        system: systemBlocks.length > 0 ? systemBlocks.join("\n\n") : undefined,
+        messages: repaired,
+      };
 
   return {
     model: model.providerModelId ?? model.id,
@@ -383,7 +417,7 @@ export function toAnthropicMessageParams(
     messages: wireMessages,
     stream: true,
     ...(system !== undefined ? { system } : {}),
-    ...(tools ? { tools } : {}),
+    ...(wireTools ? { tools: wireTools } : {}),
     ...(effort !== undefined && effort !== "none"
       ? { output_config: { effort: effort as BetaOutputConfig["effort"] } }
       : {}),

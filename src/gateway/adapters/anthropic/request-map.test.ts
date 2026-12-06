@@ -285,12 +285,15 @@ describe("Anthropic prompt-cache marks", () => {
   const sonnet = { id: "claude-sonnet-4-5", maxOutputTokens: 256 };
   const blocksOf = (content: unknown) => (Array.isArray(content) ? content : []);
 
-  it("marks the system block and the last block of the two latest user messages", () => {
+  it("marks the last tool, the first system block, and the last block of the two latest user messages within 4 breakpoints", () => {
     const params = toParams(
       {
         promptCacheRetention: "short" as const,
         messages: [
-          system("You are Writer."),
+          {
+            role: "system",
+            content: [text("You are Writer."), text("<work_context>\nchat: c1\n</work_context>")],
+          },
           user("first"),
           assistant([{ type: "tool_use", toolCallId: "c1", toolName: "grep", input: {} }]),
           toolResult("c1", [text("result")], false),
@@ -299,16 +302,21 @@ describe("Anthropic prompt-cache marks", () => {
           assistant([{ type: "tool_use", toolCallId: "c2", toolName: "grep", input: {} }]),
           toolResult("c2", [text("result")], false),
         ],
-        tools: [{ type: "function", name: "grep", description: "Search.", inputSchema: {} }],
+        tools: [
+          { type: "function", name: "read", description: "Read.", inputSchema: {} },
+          { type: "function", name: "grep", description: "Search.", inputSchema: {} },
+        ],
       },
       sonnet,
       "anthropic",
       60 * 60,
     );
+    expect(params.tools?.[0]).not.toHaveProperty("cache_control");
+    expect(params.tools?.[1]).toMatchObject({ name: "grep", cache_control: EPHEMERAL_1H });
     expect(params.system).toEqual([
       { type: "text", text: "You are Writer.", cache_control: EPHEMERAL_1H },
+      { type: "text", text: "<work_context>\nchat: c1\n</work_context>" },
     ]);
-    expect(params.tools?.[0]).not.toHaveProperty("cache_control");
     const marked = params.messages.flatMap((m, i) =>
       blocksOf(m.content).some((b: { cache_control?: unknown }) => b.cache_control) ? [i] : [],
     );
@@ -323,6 +331,15 @@ describe("Anthropic prompt-cache marks", () => {
       text: "older",
       cache_control: EPHEMERAL_1H,
     });
+    const totalBreakpoints =
+      (params.tools?.filter((t) => "cache_control" in t && t.cache_control).length ?? 0) +
+      (Array.isArray(params.system)
+        ? params.system.filter((b) => "cache_control" in b && b.cache_control).length
+        : 0) +
+      params.messages.flatMap((m) =>
+        blocksOf(m.content).filter((b: { cache_control?: unknown }) => b.cache_control),
+      ).length;
+    expect(totalBreakpoints).toBe(4);
   });
 
   it("keeps the tail mark when the last user block is an image", () => {
@@ -356,11 +373,14 @@ describe("Anthropic prompt-cache marks", () => {
 
   it("sends a joined system string and no cache_control when the model caches automatically", () => {
     const params = toParams(
-      { promptCacheRetention: "short" as const, messages: [system("Sys"), user("hi")] },
+      {
+        promptCacheRetention: "short" as const,
+        messages: [{ role: "system", content: [text("Static"), text("Dynamic")] }, user("hi")],
+      },
       { id: "deepseek-flash", maxOutputTokens: 256 },
       "deepseek",
     );
-    expect(params.system).toBe("Sys");
+    expect(params.system).toBe("Static\n\nDynamic");
     expect(JSON.stringify(params)).not.toContain("cache_control");
   });
 });
