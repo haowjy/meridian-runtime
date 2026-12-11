@@ -25,13 +25,14 @@ The host decides how a turn starts (`resolveRunnerStart`), projects history when
   projects instead of resuming a session in an unknown state.
 - **Every model call is metered**, cut-off ones included: each call is a run of raw Anthropic
   stream events, folded by the gateway's accumulator into one `response.completed`, so usage keeps
-  the 5-minute/1-hour cache-write split (`cacheWriteLongTokens`). A call still open when the
-  command ends is settled with the usage it reported so far and a null finish reason. A
-  subagent's calls are metered but their text and tools are not shown.
-- **The prompt goes in on stdin**, from variables of at most 32,768 UTF-16 units: Linux refuses a
-  single argument or variable over 128 KiB, and a projected history passes that. The variables are
-  unset before `claude` starts so nothing it runs inherits them. All of the arguments and variables
-  together are still bounded by the system's limit (about 2 MiB on Linux).
+  the 5-minute/1-hour cache-write split (`cacheWriteLongTokens`). Each `response.completed` carries
+  `timing.requestStartedAt` stamped as an ISO-8601 UTC string when its `message_start` is parsed
+  (duration fields are `null`, since the harness observes stream frames rather than request
+  dispatch). A call still open when the command ends is settled with the usage it reported so far
+  and a null finish reason. A subagent's calls are metered but their text and tools are not shown.
+- **The prompt goes in on `ExecRequest.stdin`**, never in command arguments or environment
+  variables, so long projected histories are not capped by OS `ARG_MAX` or per-variable limits and
+  child processes never inherit prompt variables.
 
 ## Not yet
 

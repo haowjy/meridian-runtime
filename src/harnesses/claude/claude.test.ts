@@ -220,6 +220,12 @@ describe("createClaudeStreamParser", () => {
     expect(completed?.type === "response.completed" && completed.response).toMatchObject({
       finishReason: "tool_use",
       model: "claude-sonnet-5-5",
+      timing: {
+        requestStartedAt: expect.any(String),
+        latencyMs: null,
+        timeToFirstTokenMs: null,
+        generationMs: null,
+      },
       // Anthropic's input_tokens excludes cache counters; the canonical total includes them.
       usage: {
         inputTokens: 160,
@@ -247,6 +253,12 @@ describe("createClaudeStreamParser", () => {
     expect(ended).toHaveLength(1);
     expect(ended[0].type === "response.completed" && ended[0].response).toMatchObject({
       finishReason: null,
+      timing: {
+        requestStartedAt: expect.any(String),
+        latencyMs: null,
+        timeToFirstTokenMs: null,
+        generationMs: null,
+      },
       usage: { inputTokens: 160, outputTokens: 1, cacheWriteLongTokens: 30 },
       content: [
         { type: "reasoning", text: "hmm" },

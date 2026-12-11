@@ -37,6 +37,8 @@ export interface ExecRequest {
   command: string;
   timeoutSeconds: number;
   env?: Record<string, string>;
+  /** Written to the command's standard input, then closed (EOF). */
+  stdin?: string | Uint8Array;
 }
 
 export type ExecChunk =

@@ -12,7 +12,9 @@ allowlist, no rule about commands; `create` rejects with the provider's own erro
 ## What every backend keeps
 
 - **A command is a stream that ends in one exit chunk.** It runs under `bash -c` in its own
-  process group. A timeout exits 124, the caller's signal 143 and the sandbox ending 137, and each
+  process group. Optional `stdin` (`string | Uint8Array`) is written to the command's standard input
+  and then closed (EOF); a command that exits without reading it does not hang or fail the host.
+  A timeout exits 124, the caller's signal 143 and the sandbox ending 137, and each
   kills the whole group, as does a reader that stops early: `return()` resolves only once the
   command has stopped. `runCommand` in `command.ts` holds these rules for every backend here.
 - **`SandboxEndedError` means nothing ran.** `exec`, `writeFile`, `readFile` and `listDirectory`
@@ -42,7 +44,7 @@ Two things a cold reader would get wrong:
 ## The fake
 
 `createFakeSandboxBackend` keeps files in memory and runs commands through a `FakeExec`, by
-default `fakeShell`: `;`, `&`, `( ... )`, `echo` with `>&2` or `> file`, `sleep` and `exit`, no
-quoting or variables. The conformance suite writes its commands in exactly that part of bash so
-the fake can pass it; a case that needs more teaches `fakeShell` the command. A product test that
-needs other output passes its own `exec`.
+default `fakeShell`: `;`, `&`, `( ... )`, `echo` and `cat` (reading `request.stdin`) with `>&2` or
+`> file`, `sleep` and `exit`, no quoting or variables. The conformance suite writes its commands in
+exactly that part of bash so the fake can pass it; a case that needs more teaches `fakeShell` the
+command. A product test that needs other output passes its own `exec`.
