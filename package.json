@@ -1,6 +1,6 @@
 {
   "name": "@meridian-flow/runtime",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "What an AI product needs to run models: a model gateway, an agent loop contract, history projection, a Claude Code harness, MCP client, script runner, sandbox port, and provider-swappable web search and reading.",
   "keywords": [
     "llm",
