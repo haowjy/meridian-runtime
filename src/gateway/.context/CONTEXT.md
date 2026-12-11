@@ -66,10 +66,19 @@ A stop ends the stream with exactly one
 accumulated: the envelope races the SDK against the abort, so a rejecting, returning or hung SDK
 all end at once, with the text and usage so far. `attempt-stream.ts` stamps that `end` (and any
 real `end` after the stop) with `finishReason: null`, since the adapter's reason says nothing true,
-and with `missing_usage` when no provider usage arrived. A timeout aborts the same signal but
-stays an error: `attempt-stream.ts` turns an `end` that follows a timeout into the timeout error.
+and stamps any terminal `result` (on `end` or `error`) with `missing_usage` when no provider usage
+arrived. On Anthropic, a stream aborted after `message_start` and streamed output (before
+`message_delta`) sets `outputUsageIncomplete: true` so callers can keep the provider's input/cache
+usage and estimate output tokens from `content`. A timeout aborts the same signal and stays an
+error: `attempt-stream.ts` turns an `end` that follows a timeout into the timeout error, carrying
+the adapter's partial `result` (with `finishReason: "error"`) whenever committed output or provider
+usage/content accumulated so callers can preserve visible text and settle billing. Midstream
+transport errors in `provider-stream.ts` attach the same partial `result` when content or usage
+accumulated.
 A stop before an attempt starts, including one during retry backoff, made no call and ends the
 stream with no events and no response.
+`ProviderConfig.continuousUsageStats` opts an OpenAI-compatible host (such as DeepInfra / vLLM)
+into `stream_options.continuous_usage_stats: true` so every streamed chunk carries cumulative usage.
 Where the routed model is known, `attempt-stream.ts` calls `resolveCall()`
 (`domain/resolve-call.ts`, given `GatewayConfig.reasoningLevels`) once and hands the adapter a `ResolvedCall`:
 `{ cacheTtlSeconds, longCacheWrites, reasoning: "default" | { effort } }`. Adapters
@@ -301,6 +310,6 @@ No request sets an output limit: adapters that require an explicit provider fiel
 
 `./gateway` exports pure, Node-free context sizing helpers built over `TokenizerFamily`, `PDF_PAGE_TOKENS`, and `GenerateRequest`:
 
-- `estimateModelJsonTokens`, `estimateModelPartTokens`, and `estimateRequestTokens` (`domain/token-estimate.ts`) estimate request size conservatively by tokenizer family and CJK script, using fixed allowances for images and PDFs and optionally anchoring to the last provider-reported `inputTokens` baseline so only newly appended messages are estimated.
+- `estimateModelJsonTokens`, `estimateModelPartTokens`, `estimateOutputTokens`, and `estimateRequestTokens` (`domain/token-estimate.ts`) estimate request and streamed-output size conservatively by tokenizer family and CJK script, using fixed allowances for images and PDFs and optionally anchoring to the last provider-reported `inputTokens` baseline so only newly appended messages are estimated.
 - `resolveCompactionTrigger` (`domain/compaction-trigger.ts`) computes `warnThresholdTokens`, `compactThresholdTokens`, `hardFitLimitTokens`, and `outputReserveTokens` from a model's `contextWindow`/`maxOutputTokens` and a caller-supplied `CompactionPolicy` (policy numbers stay in each host's catalog).
 - `splitOversizedText` (`helpers/split-oversized-text.ts`) splits a single oversized string under a caller predicate without breaking UTF-16 surrogate pairs, preferring newline boundaries near the end of each chunk.

@@ -61,6 +61,8 @@ interface StreamAccumulator {
   // so block index is the natural key for ID/name plus accumulated arguments.
   toolCalls: Map<number, { id: string; name: string; arguments: string }>;
   usage: Usage;
+  /** True once `message_delta` delivered final cumulative output usage. */
+  sawFinalUsage: boolean;
   finishReason: FinishReason;
   model: string;
   provider: string;
@@ -98,6 +100,7 @@ export function createStreamAccumulator(
     reasoningBlocks: new Map(),
     toolCalls: new Map(),
     usage: emptyUsage(),
+    sawFinalUsage: false,
     finishReason: "end_turn",
     model,
     provider,
@@ -305,6 +308,7 @@ export function* eventsFromAnthropicStreamEvent(
       // Update usage with delta (has final token counts).
       if (event.usage) {
         acc.usage = mapUsage(event.usage, acc.longCacheWrites, acc.usage);
+        acc.sawFinalUsage = true;
 
         yield { type: "usage", usage: acc.usage };
       }
@@ -398,11 +402,14 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
     // blocks because there is no reliable block position to sort by.
     .concat(acc.contentParts);
 
+  const outputUsageIncomplete =
+    !acc.sawFinalUsage && acc.usage.inputTokens > 0 && content.length > 0;
   return {
     content,
     toolCalls,
     finishReason: acc.finishReason,
     usage: acc.usage,
+    ...(outputUsageIncomplete ? { outputUsageIncomplete: true as const } : {}),
     model: acc.model,
     provider: acc.provider,
   };

@@ -30,6 +30,7 @@ export {
   CJK_CODE_POINT_TOKEN_RATES,
   estimateModelJsonTokens,
   estimateModelPartTokens,
+  estimateOutputTokens,
   estimateRequestTokens,
   FILE_PART_TOKEN_ESTIMATE,
   IMAGE_PART_TOKEN_ESTIMATE,

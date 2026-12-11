@@ -220,6 +220,7 @@ export function toOpenAIChatCompletionParams(
   request: GenerateRequest,
   model: Pick<ModelInfo, "id" | "providerModelId" | "wire" | "imageLinks">,
   call: ResolvedCall,
+  options?: { continuousUsageStats?: true },
 ): OpenAI.Chat.Completions.ChatCompletionCreateParams {
   return {
     model: model.providerModelId ?? model.id,
@@ -227,6 +228,10 @@ export function toOpenAIChatCompletionParams(
     tools: mapTools(request.tools),
     reasoning_effort: mapReasoningEffort(call.reasoning),
     stream: true,
-    stream_options: { include_usage: true },
+    stream_options: (options?.continuousUsageStats
+      ? { include_usage: true, continuous_usage_stats: true }
+      : {
+          include_usage: true,
+        }) as OpenAI.Chat.Completions.ChatCompletionStreamOptions,
   };
 }

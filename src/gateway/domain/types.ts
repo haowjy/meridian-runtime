@@ -390,9 +390,15 @@ export interface GenerateResult {
   usage: Usage;
   model: string;
   provider: string;
-  /** Set on a cancelled stream that reported no usage: the call is unmetered, not free. */
+  /** Set on a cancelled or failed stream that reported no usage: the call is unmetered, not free. */
   meteringStatus?: "missing_usage";
-  /** Populated by the per-attempt gateway loop on a successful terminal event. */
+  /**
+   * Set when the provider reported input usage (e.g. Anthropic `message_start`) but the stream
+   * ended before final output usage (`message_delta`) after output was generated. Callers can keep
+   * the provider's input/cache counts and estimate output tokens from `content`.
+   */
+  outputUsageIncomplete?: true;
+  /** Populated by the per-attempt gateway loop on a terminal event with a result. */
   timing?: ModelCallTiming;
 }
 
@@ -454,6 +460,12 @@ export interface ProviderConfig {
    * themselves and ignore this.
    */
   imageLinks?: true;
+  /**
+   * The host accepts `stream_options.continuous_usage_stats` on Chat Completions so every streamed
+   * chunk carries cumulative token usage (e.g. DeepInfra / vLLM). Off by default because strict
+   * OpenAI-compatible endpoints reject unknown `stream_options` fields.
+   */
+  continuousUsageStats?: true;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
   skipThoughtSignatureValidator?: boolean;
   models: ProviderModel[];
