@@ -114,24 +114,28 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
     });
 
   const toolEnds = (userFrame: Frame): RuntimeEvent[] => {
-    const toolUseResult = isRecord(userFrame.tool_use_result)
-      ? userFrame.tool_use_result
-      : undefined;
+    const toolResults = blocks(userFrame.message).filter(
+      (block): block is Frame & { tool_use_id: string } =>
+        block.type === "tool_result" && typeof block.tool_use_id === "string",
+    );
+    // `tool_use_result` is a single frame-level field, so it can only be attributed unambiguously
+    // when the frame holds one `tool_result` block.
+    const toolUseResult =
+      toolResults.length === 1 && isRecord(userFrame.tool_use_result)
+        ? userFrame.tool_use_result
+        : undefined;
     const meta = toolUseResult && isRecord(toolUseResult._meta) ? toolUseResult._meta : undefined;
-    return blocks(userFrame.message).flatMap((block): RuntimeEvent[] => {
-      if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") return [];
+    return toolResults.map((block): RuntimeEvent => {
       const name = started.get(block.tool_use_id) ?? "";
       const summary = toolResultText(block.content);
-      return [
-        {
-          type: "tool.end",
-          callId: block.tool_use_id,
-          name,
-          isError: block.is_error === true,
-          ...(summary !== undefined ? { summary } : {}),
-          ...(meta ? { meta } : {}),
-        },
-      ];
+      return {
+        type: "tool.end",
+        callId: block.tool_use_id,
+        name,
+        isError: block.is_error === true,
+        ...(summary !== undefined ? { summary } : {}),
+        ...(meta ? { meta } : {}),
+      };
     });
   };
 

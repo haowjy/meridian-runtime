@@ -181,6 +181,41 @@ describe("createClaudeStreamParser", () => {
         summary: "connection closed",
       },
     ]);
+    // Frame-level tool_use_result._meta is omitted when a user frame holds multiple tool_results.
+    expect(
+      parser.push(
+        ndjson([
+          {
+            type: "user",
+            parent_tool_use_id: null,
+            session_id: "sess-1",
+            tool_use_result: { _meta: { "meridian.flow/toolResult": { blockId: "b1" } } },
+            message: {
+              role: "user",
+              content: [
+                { type: "tool_result", tool_use_id: "tu1", content: "first", is_error: false },
+                { type: "tool_result", tool_use_id: "tu2", content: "second", is_error: false },
+              ],
+            },
+          },
+        ]),
+      ),
+    ).toEqual([
+      {
+        type: "tool.end",
+        callId: "tu1",
+        name: "mcp__flow__read",
+        isError: false,
+        summary: "first",
+      },
+      {
+        type: "tool.end",
+        callId: "tu2",
+        name: "",
+        isError: false,
+        summary: "second",
+      },
+    ]);
     const completed = events.find((e) => e.type === "response.completed");
     expect(completed?.type === "response.completed" && completed.response).toMatchObject({
       finishReason: "tool_use",
