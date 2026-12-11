@@ -188,13 +188,18 @@ export function* eventsFromOpenAIChunk(
     // set. Map prompt/completion tokens and optional reasoning tokens into
     // canonical Usage. The SDK docs warn: interrupted streams may never deliver
     // this chunk.
+    const inputTokens = chunk.usage.prompt_tokens ?? acc.usage.inputTokens;
+    const outputTokens = chunk.usage.completion_tokens ?? acc.usage.outputTokens;
     const reasoningTokens =
       chunk.usage.completion_tokens_details?.reasoning_tokens ?? acc.usage.reasoningTokens;
     const cacheReadTokens =
-      chunk.usage.prompt_tokens_details?.cached_tokens ?? acc.usage.cacheReadTokens;
+      chunk.usage.prompt_tokens_details?.cached_tokens ??
+      (acc.usage.cacheReadTokens !== undefined && acc.usage.cacheReadTokens <= inputTokens
+        ? acc.usage.cacheReadTokens
+        : undefined);
     const usage: Usage = {
-      inputTokens: chunk.usage.prompt_tokens ?? 0,
-      outputTokens: chunk.usage.completion_tokens ?? 0,
+      inputTokens,
+      outputTokens,
       ...(reasoningTokens ? { reasoningTokens } : {}),
       ...(cacheReadTokens ? { cacheReadTokens } : {}),
     };
