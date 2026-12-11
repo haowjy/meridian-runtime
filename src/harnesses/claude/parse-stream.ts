@@ -4,6 +4,7 @@ import {
   createStreamAccumulator,
   eventsFromAnthropicStreamEvent,
 } from "../../gateway/adapters/anthropic/stream-collect.js";
+import type { GenerateResult } from "../../gateway/domain/index.js";
 import type { RuntimeEvent } from "../../loop/index.js";
 
 /** The CLI's closing `result` frame. */
@@ -29,6 +30,7 @@ export interface ClaudeStreamParser {
 }
 
 type Accumulator = ReturnType<typeof createStreamAccumulator>;
+type OpenCall = { acc: Accumulator; requestStartedAt: string };
 type Frame = { type: string } & Record<string, unknown>;
 
 /**
@@ -44,7 +46,7 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
   let sessionId: string | undefined;
   let result: ClaudeResult | undefined;
   /** Open model calls, by the subagent tool call they run under ("" at the top). */
-  const calls = new Map<string, Accumulator>();
+  const calls = new Map<string, OpenCall>();
   const started = new Map<string, string>();
 
   const frame = (line: string): RuntimeEvent[] => {
@@ -86,20 +88,23 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
       if (prior) {
         events.push({
           type: "response.completed",
-          response: { ...buildGenerateResult(prior), finishReason: null },
+          response: buildResponse(prior, true),
         });
       }
-      calls.set(parent, createStreamAccumulator(model, "anthropic", false));
+      calls.set(parent, {
+        acc: createStreamAccumulator(model, "anthropic", false),
+        requestStartedAt: new Date().toISOString(),
+      });
     }
-    const acc = calls.get(parent);
-    if (!acc) return events;
-    const deltas = [...eventsFromAnthropicStreamEvent(event, acc)];
+    const call = calls.get(parent);
+    if (!call) return events;
+    const deltas = [...eventsFromAnthropicStreamEvent(event, call.acc)];
     if (shown) {
       for (const delta of deltas) events.push({ type: "stream", event: delta });
     }
     if (event.type === "message_stop") {
       calls.delete(parent);
-      events.push({ type: "response.completed", response: buildGenerateResult(acc) });
+      events.push({ type: "response.completed", response: buildResponse(call) });
     }
     return events;
   };
@@ -149,11 +154,11 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
     end() {
       const events = frame(buffered);
       buffered = "";
-      for (const acc of calls.values()) {
+      for (const call of calls.values()) {
         // A call cut off before message_stop has no true finish reason.
         events.push({
           type: "response.completed",
-          response: { ...buildGenerateResult(acc), finishReason: null },
+          response: buildResponse(call, true),
         });
       }
       calls.clear();
@@ -164,6 +169,20 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
     },
     get result() {
       return result;
+    },
+  };
+}
+
+function buildResponse(call: OpenCall, partial = false): GenerateResult {
+  const base = buildGenerateResult(call.acc);
+  return {
+    ...base,
+    ...(partial ? { finishReason: null } : {}),
+    timing: {
+      requestStartedAt: call.requestStartedAt,
+      latencyMs: null,
+      timeToFirstTokenMs: null,
+      generationMs: null,
     },
   };
 }

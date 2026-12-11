@@ -10,6 +10,7 @@ import {
 /** The suite's cases, by the id a backend names to declare one it cannot meet. */
 export type SandboxCase =
   | "output"
+  | "stdin"
   | "timeout"
   | "abort"
   | "early-stop"
@@ -58,8 +59,8 @@ const LATE_CHILD = "(sleep 2; echo late > late.txt)";
 /**
  * One case per promise of the sandbox port in the design. Every `SandboxBackend` passes it,
  * declaring with a reason the cases it cannot meet. Commands use a small part of bash (`;`, `&`,
- * `( ... )`, `echo` with `>&2` or `> file`, `sleep`, `exit`), the part `fakeShell` runs, and
- * reach files by paths relative to the spec's `workdir`, `/work`.
+ * `( ... )`, `echo` and `cat` with `>&2` or `> file`, `sleep`, `exit`), the part `fakeShell` runs,
+ * and reach files by paths relative to the spec's `workdir`, `/work`.
  */
 export function describeSandboxBackend(
   name: string,
@@ -126,6 +127,33 @@ export function describeSandboxBackend(
 
         await collect(box.exec({ command: `${LATE_CHILD} & echo started`, timeoutSeconds: 30 }));
         await eventually(async () => (await box.readFile("/work/late.txt", { maxBytes: 100 })).ok);
+      });
+
+      check("stdin", "delivers stdin intact and ignores unread stdin on early exit", async () => {
+        const box = await sandbox();
+        // Well past OS pipe buffers and per-variable env limits (~560 KB UTF-8).
+        const large = `${"aé😀".repeat(80_000)}\n`;
+        const echoed = await collect(
+          box.exec({ command: "cat", stdin: large, timeoutSeconds: 30 }),
+        );
+        expect(echoed.at(-1)).toEqual({ type: "exit", code: 0 });
+        expect(output(echoed, "stdout")).toBe(large);
+
+        const bytes = Uint8Array.from({ length: 1024 }, (_, i) => i % 256);
+        const written = await collect(
+          box.exec({ command: "cat > from-stdin.bin", stdin: bytes, timeoutSeconds: 30 }),
+        );
+        expect(written.at(-1)).toEqual({ type: "exit", code: 0 });
+        expect(await box.readFile("/work/from-stdin.bin", { maxBytes: 1024 })).toEqual({
+          ok: true,
+          bytes,
+        });
+
+        const ignored = await collect(
+          box.exec({ command: "echo done", stdin: large, timeoutSeconds: 30 }),
+        );
+        expect(ignored.at(-1)).toEqual({ type: "exit", code: 0 });
+        expect(output(ignored, "stdout")).toBe("done\n");
       });
 
       check("timeout", "exits 124 on its timeout and kills the command's children", async () => {

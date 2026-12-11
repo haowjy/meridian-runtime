@@ -5,11 +5,6 @@ import type { ClaudeRunInput, ClaudeRunOutcome } from "./types.js";
 
 const DEFAULT_DISALLOWED_TOOLS = ["Edit", "Write", "Read", "Bash", "Agent", "Task"];
 const DEFAULT_TIMEOUT_SECONDS = 600;
-/**
- * Linux refuses one argument or variable over 128 KiB, so the prompt travels in variables of at
- * most this many UTF-16 units (3 UTF-8 bytes each at most).
- */
-const PROMPT_CHUNK = 32_768;
 const STDERR_TAIL = 2_000;
 
 /** Runs unmodified `claude -p` in the input's sandbox, as one `AgentRunner` turn. */
@@ -106,8 +101,12 @@ function settle(
   return { status: "ok", finishReason: result.stopReason };
 }
 
-/** The shell command and its variables. Every argument is quoted; the prompt goes in on stdin. */
-function claudeCommand(input: ClaudeRunInput): { command: string; env: Record<string, string> } {
+/** The shell command, its variables, and stdin. Every argument is quoted; the prompt goes in on stdin. */
+function claudeCommand(input: ClaudeRunInput): {
+  command: string;
+  env: Record<string, string>;
+  stdin: string;
+} {
   const disallowed =
     input.disallowedTools ?? (input.tools !== undefined ? [] : DEFAULT_DISALLOWED_TOOLS);
   const args = [
@@ -132,36 +131,16 @@ function claudeCommand(input: ClaudeRunInput): { command: string; env: Record<st
   const prompt = input.priorConversation
     ? `${input.priorConversation}\n\n${input.prompt}`
     : input.prompt;
-  const chunks = promptChunks(prompt);
-  const names = chunks.map((_, i) => `MERIDIAN_CLAUDE_PROMPT_${i}`);
-  // The variables are unset before `claude` starts, so nothing it runs inherits the prompt.
-  const command =
-    `cd ${quote(input.cwd)} && printf '%s' ${names.map((name) => `"$${name}"`).join(" ")}` +
-    ` | { unset ${names.join(" ")}; exec ${args.map(quote).join(" ")}; }`;
   return {
-    command,
+    command: `cd ${quote(input.cwd)} && exec ${args.map(quote).join(" ")}`,
     env: {
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       ...input.env,
       CLAUDE_CONFIG_DIR: input.cliConfigDir,
       HOME: input.mountHomeDir,
-      ...Object.fromEntries(names.map((name, i) => [name, chunks[i]])),
     },
+    stdin: prompt,
   };
-}
-
-function promptChunks(prompt: string): string[] {
-  const chunks: string[] = [];
-  let at = 0;
-  do {
-    let end = Math.min(at + PROMPT_CHUNK, prompt.length);
-    // Never split a surrogate pair: each half alone is not valid UTF-8.
-    const last = prompt.charCodeAt(end - 1);
-    if (end < prompt.length && last >= 0xd800 && last <= 0xdbff) end--;
-    chunks.push(prompt.slice(at, end));
-    at = end;
-  } while (at < prompt.length);
-  return chunks;
 }
 
 function quote(value: string): string {
