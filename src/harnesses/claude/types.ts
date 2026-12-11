@@ -15,13 +15,23 @@ export interface ClaudeRunInput {
   mountHomeDir: string;
   /** Passed with `--strict-mcp-config`, so the CLI loads no other MCP server. */
   mcpConfigPath?: string;
-  /** Default: `Edit`, `Write`, `Read`, `Bash`, `Agent`, `Task`; the host's MCP tools replace them. */
+  /** Passed as `--tools` (e.g. `""` to disable all built-in tools). When set, `disallowedTools` has no default. */
+  tools?: string;
+  /** Passed as `--allowedTools` (comma-separated). */
+  allowedTools?: readonly string[];
+  /** Passed as `--permission-mode` (e.g. `"dontAsk"`). */
+  permissionMode?: string;
+  /** Passed as `--bare`. */
+  bare?: boolean;
+  /** Default when `tools` is unset: `Edit`, `Write`, `Read`, `Bash`, `Agent`, `Task`; the host's MCP tools replace them. */
   disallowedTools?: readonly string[];
   appendSystemPrompt?: string;
   model?: string;
   effort?: string;
   /** From `resolveRunnerStart`'s `resume` decision. */
   resumeSessionId?: string;
+  /** Passed as `--fork-session` (typically paired with `resumeSessionId`). */
+  forkSession?: boolean;
   /** `projectHistoryForRunner`'s external text, put before the prompt. */
   priorConversation?: string;
   /** Extra variables, such as `ANTHROPIC_API_KEY` or a proxy URL. */

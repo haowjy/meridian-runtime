@@ -15,7 +15,14 @@ export type RuntimeEvent =
   | { type: "phase"; phase: "generating" | "waiting" | "compacting" }
   | { type: "stream"; event: StreamEvent }
   | { type: "tool.start"; callId: string; name: string; input: unknown }
-  | { type: "tool.end"; callId: string; name: string; isError: boolean; summary?: string }
+  | {
+      type: "tool.end";
+      callId: string;
+      name: string;
+      isError: boolean;
+      summary?: string;
+      meta?: Record<string, unknown>;
+    }
   /** One model call's result, including the partial usage of a cancelled call. */
   | { type: "response.completed"; response: GenerateResult }
   | {

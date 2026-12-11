@@ -31,13 +31,24 @@ const frames = {
     session_id: "sess-1",
     message: { role: "assistant", content: [{ type: "tool_use", id, name, input }] },
   }),
-  toolResult: (id: string, isError = false) => ({
+  toolResult: (
+    id: string,
+    options: { isError?: boolean; content?: unknown; meta?: Record<string, unknown> } = {},
+  ) => ({
     type: "user",
     parent_tool_use_id: null,
     session_id: "sess-1",
+    ...(options.meta ? { tool_use_result: { _meta: options.meta } } : {}),
     message: {
       role: "user",
-      content: [{ type: "tool_result", tool_use_id: id, content: "out", is_error: isError }],
+      content: [
+        {
+          type: "tool_result",
+          tool_use_id: id,
+          content: options.content ?? "out",
+          is_error: options.isError ?? false,
+        },
+      ],
     },
   }),
   result: (isError = false) => ({
@@ -105,7 +116,13 @@ function oneCall(): object[] {
       usage: { output_tokens: 42 },
     }),
     frames.event({ type: "message_stop" }),
-    frames.toolResult("tu1"),
+    frames.toolResult("tu1", {
+      content: [
+        { type: "text", text: "line 1" },
+        { type: "text", text: "line 2" },
+      ],
+      meta: { "meridian.flow/toolResult": { blockId: "b1" } },
+    }),
   ];
 }
 
@@ -147,7 +164,58 @@ describe("createClaudeStreamParser", () => {
       callId: "tu1",
       name: "mcp__flow__read",
       isError: false,
+      summary: "line 1\nline 2",
+      meta: { "meridian.flow/toolResult": { blockId: "b1" } },
     });
+    // String content (e.g. MCP transport error) also surfaces in summary without meta.
+    expect(
+      parser.push(
+        ndjson([frames.toolResult("tu1", { isError: true, content: "connection closed" })]),
+      ),
+    ).toEqual([
+      {
+        type: "tool.end",
+        callId: "tu1",
+        name: "mcp__flow__read",
+        isError: true,
+        summary: "connection closed",
+      },
+    ]);
+    // Frame-level tool_use_result._meta is omitted when a user frame holds multiple tool_results.
+    expect(
+      parser.push(
+        ndjson([
+          {
+            type: "user",
+            parent_tool_use_id: null,
+            session_id: "sess-1",
+            tool_use_result: { _meta: { "meridian.flow/toolResult": { blockId: "b1" } } },
+            message: {
+              role: "user",
+              content: [
+                { type: "tool_result", tool_use_id: "tu1", content: "first", is_error: false },
+                { type: "tool_result", tool_use_id: "tu2", content: "second", is_error: false },
+              ],
+            },
+          },
+        ]),
+      ),
+    ).toEqual([
+      {
+        type: "tool.end",
+        callId: "tu1",
+        name: "mcp__flow__read",
+        isError: false,
+        summary: "first",
+      },
+      {
+        type: "tool.end",
+        callId: "tu2",
+        name: "",
+        isError: false,
+        summary: "second",
+      },
+    ]);
     const completed = events.find((e) => e.type === "response.completed");
     expect(completed?.type === "response.completed" && completed.response).toMatchObject({
       finishReason: "tool_use",
@@ -209,6 +277,23 @@ describe("createClaudeStreamParser", () => {
     expect(parser.result).toBeUndefined();
     parser.end();
     expect(parser.result).toMatchObject({ isError: true, text: "it broke" });
+
+    const errorsOnly = createClaudeStreamParser();
+    errorsOnly.push(
+      ndjson([
+        {
+          type: "result",
+          subtype: "error_during_execution",
+          is_error: true,
+          errors: ["No conversation found", "bad session"],
+          session_id: "sess-1",
+        },
+      ]),
+    );
+    expect(errorsOnly.result).toMatchObject({
+      isError: true,
+      text: "No conversation found; bad session",
+    });
   });
 });
 
@@ -222,6 +307,7 @@ describe("createClaudeHarnessRunner", () => {
     `#!/usr/bin/env bash
 printf '%s\\n' "$@" > "$FAKE_OUT/args"
 { echo "CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR"; echo "HOME=$HOME"; echo "PWD=$PWD"
+  echo "NONESSENTIAL=$CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"
   echo "PROMPT_VARS=$(env | grep -c '^MERIDIAN_CLAUDE_PROMPT')"; } > "$FAKE_OUT/env"
 cat > "$FAKE_OUT/stdin"
 cat "$FAKE_OUT/frames"
@@ -239,7 +325,13 @@ esac
 
   async function run(
     lines: object[],
-    options: { mode?: string; abortOn?: RuntimeEvent["type"]; prior?: string } = {},
+    options: {
+      mode?: string;
+      abortOn?: RuntimeEvent["type"];
+      prior?: string;
+      destroyBeforeRun?: boolean;
+      input?: Partial<Parameters<ReturnType<typeof createClaudeHarnessRunner>["run"]>[0]>;
+    } = {},
   ) {
     const out = mkdtempSync(join(root, "run-"));
     writeFileSync(join(out, "frames"), ndjson(lines));
@@ -253,6 +345,7 @@ esac
       mounts: [],
       lifetimeSeconds: 60,
     });
+    if (options.destroyBeforeRun) await sandbox.destroy();
     const controller = new AbortController();
     const events: RuntimeEvent[] = [];
     try {
@@ -269,7 +362,8 @@ esac
         effort: "high",
         resumeSessionId: "sess-0",
         priorConversation: options.prior,
-        env: { FAKE_OUT: out, FAKE_MODE: options.mode ?? "" },
+        ...options.input,
+        env: { FAKE_OUT: out, FAKE_MODE: options.mode ?? "", ...options.input?.env },
         binary,
         signal: controller.signal,
         events: {
@@ -313,9 +407,47 @@ esac
       "high",
     ]);
     expect(read("env")).toBe(
-      `CLAUDE_CONFIG_DIR=${out}/config\nHOME=${out}/home\nPWD=${out}\nPROMPT_VARS=0\n`,
+      `CLAUDE_CONFIG_DIR=${out}/config\nHOME=${out}/home\nPWD=${out}\nNONESSENTIAL=1\nPROMPT_VARS=0\n`,
     );
     expect(read("stdin")).toBe(`${prior}\n\nnext request`);
+
+    const hosted = await run([frames.init, frames.result()], {
+      input: {
+        tools: "",
+        allowedTools: ["mcp__flow__*"],
+        permissionMode: "dontAsk",
+        bare: true,
+        forkSession: true,
+        env: { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "0" },
+      },
+    });
+    expect(hosted.read("args").split("\n").slice(0, -1)).toEqual([
+      "-p",
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--include-partial-messages",
+      "--bare",
+      "--resume",
+      "sess-0",
+      "--fork-session",
+      "--tools",
+      "",
+      "--permission-mode",
+      "dontAsk",
+      "--allowedTools",
+      "mcp__flow__*",
+      "--mcp-config",
+      "/etc/flow mcp.json",
+      "--strict-mcp-config",
+      "--append-system-prompt",
+      "Be brief. It's fine.",
+      "--model",
+      "claude-sonnet-5-5",
+      "--effort",
+      "high",
+    ]);
+    expect(hosted.read("env")).toContain("NONESSENTIAL=0\n");
 
     const ref = { harness: "claude", sessionId: "sess-1", throughTurnId: "turn-2" };
     expect(outcome).toEqual({
@@ -376,5 +508,11 @@ esac
     const crashed = await run([frames.init], { mode: "fail" });
     expect(crashed.outcome.error).toEqual({ code: "exit", message: "claude exited with 3: boom" });
     expect(crashed.outcome.externalSessionRef).toBeUndefined();
+
+    const ended = await run([frames.init], { destroyBeforeRun: true });
+    expect(ended.outcome).toEqual({
+      status: "error",
+      error: { code: "sandbox_ended", message: "the sandbox has ended" },
+    });
   });
 });

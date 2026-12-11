@@ -20,6 +20,11 @@ export interface UnisolatedLocalBackendOptions {
 /** How long a killed command's group has after SIGTERM before SIGKILL. */
 const KILL_GRACE_MS = 2_000;
 
+/** Resolves a sandbox-internal path to its host filesystem path under `rootDir`. */
+export function localSandboxPath(rootDir: string, sandboxId: string, sandboxPath: string): string {
+  return join(rootDir, sandboxId, posix.resolve("/", sandboxPath));
+}
+
 /**
  * Commands run as child processes of this one, as this user, with this process's environment
  * (plus the spec's and the request's `env`) and full network: no isolation at all. For
@@ -42,7 +47,9 @@ export function createUnisolatedLocalBackend(
       signal?.throwIfAborted();
       const dir = await mkdtemp(join(rootDir, `${spec.name.replace(/[^\w.-]/g, "-")}-`));
       try {
-        const sandbox = await createSandbox(dir, spec, () => live.delete(sandbox.id));
+        const sandbox = await createSandbox(rootDir, basename(dir), spec, () =>
+          live.delete(sandbox.id),
+        );
         live.set(sandbox.id, sandbox);
         return sandbox;
       } catch (error) {
@@ -61,8 +68,14 @@ export function createUnisolatedLocalBackend(
   };
 }
 
-async function createSandbox(dir: string, spec: SandboxSpec, forget: () => void): Promise<Sandbox> {
-  const local = (path: string) => join(dir, posix.resolve("/", path));
+async function createSandbox(
+  rootDir: string,
+  id: string,
+  spec: SandboxSpec,
+  forget: () => void,
+): Promise<Sandbox> {
+  const dir = join(rootDir, id);
+  const local = (path: string) => localSandboxPath(rootDir, id, path);
   const workdir = local(spec.workdir ?? "/");
   const mounts = spec.mounts.map((mount) => ({ ...mount, path: posix.resolve("/", mount.path) }));
   const readOnly = mounts.filter((mount) => mount.access === "read-only");
@@ -95,7 +108,7 @@ async function createSandbox(dir: string, spec: SandboxSpec, forget: () => void)
   lifetime.unref();
 
   return {
-    id: basename(dir),
+    id,
     labels: { ...spec.labels },
     async exitCode() {
       return exitCode;

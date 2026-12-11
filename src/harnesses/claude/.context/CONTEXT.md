@@ -11,6 +11,14 @@ The host decides how a turn starts (`resolveRunnerStart`), projects history when
   and mounts them differently, so the runner never derives one from the other.
 - **The CLI's own tools are off by default** (`Edit`, `Write`, `Read`, `Bash`, `Agent`, `Task`):
   the host's MCP server, loaded with `--strict-mcp-config`, gives the agent its tools instead.
+  Passing `tools` (e.g. `""` to remove every built-in tool) sends `--tools` and drops that default
+  `--disallowedTools` list unless `disallowedTools` is also passed.
+- **Nonessential traffic is off by default.** `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` is set in
+  the command's environment (overridable via `input.env`) because `--bare` alone still opens
+  outbound Anthropic and Datadog connections.
+- **Pre-start sandbox failure is distinct.** `SandboxEndedError` thrown before any exec chunk
+  arrives settles with `error.code: "sandbox_ended"` rather than `"sandbox_error"`, so a host knows
+  nothing ran and can retry on a fresh sandbox.
 - **A session ref only on a clean run.** `turn.completed` always names the runner, so the next
   start knows a Claude turn came last; it carries `externalSessionRef` only when the CLI ended with
   a successful `result` and exit 0. A cancelled or failed run leaves none, and the next run

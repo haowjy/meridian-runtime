@@ -59,12 +59,12 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
       case "assistant":
         return shown ? toolStarts(parsed.message) : [];
       case "user":
-        return shown ? toolEnds(parsed.message) : [];
+        return shown ? toolEnds(parsed) : [];
       case "result":
         result = {
           isError: parsed.is_error === true,
           subtype: typeof parsed.subtype === "string" ? parsed.subtype : "",
-          text: typeof parsed.result === "string" ? parsed.result : "",
+          text: resultText(parsed),
           stopReason: typeof parsed.stop_reason === "string" ? parsed.stop_reason : null,
         };
         return [];
@@ -113,14 +113,31 @@ export function createClaudeStreamParser(): ClaudeStreamParser {
       return [{ type: "tool.start", callId: block.id, name, input: block.input }];
     });
 
-  const toolEnds = (message: unknown): RuntimeEvent[] =>
-    blocks(message).flatMap((block): RuntimeEvent[] => {
-      if (block.type !== "tool_result" || typeof block.tool_use_id !== "string") return [];
+  const toolEnds = (userFrame: Frame): RuntimeEvent[] => {
+    const toolResults = blocks(userFrame.message).filter(
+      (block): block is Frame & { tool_use_id: string } =>
+        block.type === "tool_result" && typeof block.tool_use_id === "string",
+    );
+    // `tool_use_result` is a single frame-level field, so it can only be attributed unambiguously
+    // when the frame holds one `tool_result` block.
+    const toolUseResult =
+      toolResults.length === 1 && isRecord(userFrame.tool_use_result)
+        ? userFrame.tool_use_result
+        : undefined;
+    const meta = toolUseResult && isRecord(toolUseResult._meta) ? toolUseResult._meta : undefined;
+    return toolResults.map((block): RuntimeEvent => {
       const name = started.get(block.tool_use_id) ?? "";
-      return [
-        { type: "tool.end", callId: block.tool_use_id, name, isError: block.is_error === true },
-      ];
+      const summary = toolResultText(block.content);
+      return {
+        type: "tool.end",
+        callId: block.tool_use_id,
+        name,
+        isError: block.is_error === true,
+        ...(summary !== undefined ? { summary } : {}),
+        ...(meta ? { meta } : {}),
+      };
     });
+  };
 
   return {
     push(chunk) {
@@ -178,4 +195,29 @@ function blocks(message: unknown): Frame[] {
   return Array.isArray(content)
     ? content.filter((block): block is Frame => typeof block?.type === "string")
     : [];
+}
+
+function resultText(parsed: Frame): string {
+  if (typeof parsed.result === "string" && parsed.result.length > 0) return parsed.result;
+  if (Array.isArray(parsed.errors)) {
+    const errors = parsed.errors.filter((entry): entry is string => typeof entry === "string");
+    if (errors.length > 0) return errors.join("; ");
+  }
+  return typeof parsed.result === "string" ? parsed.result : "";
+}
+
+function toolResultText(content: unknown): string | undefined {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return undefined;
+  const texts = content
+    .filter(
+      (part): part is { type: "text"; text: string } =>
+        isRecord(part) && part.type === "text" && typeof part.text === "string",
+    )
+    .map((part) => part.text);
+  return texts.length > 0 ? texts.join("\n") : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
