@@ -129,11 +129,19 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
   };
 }
 
+function sameUsage(a: Usage, b: Usage): boolean {
+  return (
+    a.inputTokens === b.inputTokens &&
+    a.outputTokens === b.outputTokens &&
+    a.reasoningTokens === b.reasoningTokens &&
+    a.cacheReadTokens === b.cacheReadTokens
+  );
+}
+
 export function applyUsage(acc: StreamAccumulator, usage: Usage): void {
-  // Usage is delivered out-of-band on chunks only when stream_options includes
-  // `include_usage` (SDK-confirmed: ChatCompletionStreamOptions.include_usage).
-  // The SDK docs warn that interrupted/cancelled streams may never deliver the
-  // final usage chunk. Replace the accumulator with the provider's latest totals.
+  // Usage is delivered out-of-band on chunks when stream_options includes
+  // `include_usage` (and per-chunk when `continuous_usage_stats` is enabled).
+  // Replace the accumulator with the provider's latest totals.
   acc.usage = usage;
 }
 
@@ -180,17 +188,26 @@ export function* eventsFromOpenAIChunk(
     // set. Map prompt/completion tokens and optional reasoning tokens into
     // canonical Usage. The SDK docs warn: interrupted streams may never deliver
     // this chunk.
-    const reasoningTokens = chunk.usage.completion_tokens_details?.reasoning_tokens;
-    const cacheReadTokens = chunk.usage.prompt_tokens_details?.cached_tokens;
+    const inputTokens = chunk.usage.prompt_tokens ?? acc.usage.inputTokens;
+    const outputTokens = chunk.usage.completion_tokens ?? acc.usage.outputTokens;
+    const reasoningTokens =
+      chunk.usage.completion_tokens_details?.reasoning_tokens ?? acc.usage.reasoningTokens;
+    const cacheReadTokens =
+      chunk.usage.prompt_tokens_details?.cached_tokens ??
+      (acc.usage.cacheReadTokens !== undefined && acc.usage.cacheReadTokens <= inputTokens
+        ? acc.usage.cacheReadTokens
+        : undefined);
     const usage: Usage = {
-      inputTokens: chunk.usage.prompt_tokens ?? 0,
-      outputTokens: chunk.usage.completion_tokens ?? 0,
+      inputTokens,
+      outputTokens,
       ...(reasoningTokens ? { reasoningTokens } : {}),
       ...(cacheReadTokens ? { cacheReadTokens } : {}),
     };
     assertValidUsage(usage);
-    applyUsage(acc, usage);
-    yield { type: "usage", usage };
+    if ((usage.inputTokens > 0 || usage.outputTokens > 0) && !sameUsage(usage, acc.usage)) {
+      applyUsage(acc, usage);
+      yield { type: "usage", usage };
+    }
   }
 
   // This adapter consumes only the first streamed choice. The gateway API models

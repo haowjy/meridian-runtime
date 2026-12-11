@@ -38,7 +38,12 @@ export function createOpenAICompatibleAdapter(config: ProviderConfig): ProviderA
         signal: request.signal,
         open: () =>
           clientFor(request).chat.completions.create(
-            { ...toOpenAIChatCompletionParams(request, model, call), stream: true },
+            {
+              ...toOpenAIChatCompletionParams(request, model, call, {
+                continuousUsageStats: config.continuousUsageStats,
+              }),
+              stream: true,
+            },
             { signal: request.signal },
           ),
         events: (chunk) => eventsFromOpenAIChunk(chunk, acc),

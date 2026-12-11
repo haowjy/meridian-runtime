@@ -1,5 +1,5 @@
 import { PDF_PAGE_TOKENS } from "./media.js";
-import type { GenerateRequest, TokenizerFamily } from "./types.js";
+import type { ContentPart, GenerateRequest, TokenizerFamily } from "./types.js";
 
 const encoder = new TextEncoder();
 
@@ -148,4 +148,27 @@ export function estimateRequestTokens(input: {
     messagesTokens(input.request.messages, input.tokenizer) +
     estimateModelJsonTokens({ tools: input.request.tools ?? [] }, input.tokenizer)
   );
+}
+
+/**
+ * Estimate output tokens from streamed assistant content parts when a provider does not deliver
+ * final output usage (e.g. a stopped or stalled stream). Counts visible text, reasoning text
+ * (excluding provider signatures and encrypted payloads), and tool-call names plus raw/parsed JSON.
+ */
+export function estimateOutputTokens(
+  parts: readonly ContentPart[],
+  tokenizer: TokenizerFamily,
+): number {
+  let tokens = 0;
+  for (const part of parts) {
+    if (part.type === "text" || part.type === "reasoning") {
+      if (part.text) tokens += textTokens(part.text, tokenizer);
+    } else if (part.type === "tool_use") {
+      tokens += textTokens(part.toolName, tokenizer);
+      tokens += part.inputParseError
+        ? textTokens(part.inputParseError.raw, tokenizer)
+        : estimateModelJsonTokens(part.input, tokenizer);
+    }
+  }
+  return Math.ceil(tokens);
 }
