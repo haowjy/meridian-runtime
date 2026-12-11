@@ -5,7 +5,7 @@ writes files in, lists and ends. Rationale and the rules each backend keeps:
 [`.context/CONTEXT.md`](.context/CONTEXT.md).
 
 - Entries: `./sandbox` (`index.ts`: the types and `SandboxEndedError`; no Node built-ins, listed
-  in `nodeFreeEntries`), `./sandbox/local` (`local/`: `createUnisolatedLocalBackend`),
+  in `nodeFreeEntries`), `./sandbox/local` (`local/`: `createUnisolatedLocalBackend`, `localSandboxPath`),
   `./sandbox/testing` (`testing/`: the conformance suite, an in-memory fake and its `fakeShell`;
   `vitest` is an optional peer).
 - `command.ts` is internal (no entry): the exec rules (exit codes, kill on timeout, abort, early

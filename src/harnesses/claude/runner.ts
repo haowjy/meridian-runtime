@@ -1,5 +1,5 @@
 import type { AgentRunner, RuntimeEvent } from "../../loop/index.js";
-import type { ExecChunk } from "../../sandbox/index.js";
+import { type ExecChunk, SandboxEndedError } from "../../sandbox/index.js";
 import { type ClaudeStreamParser, createClaudeStreamParser } from "./parse-stream.js";
 import type { ClaudeRunInput, ClaudeRunOutcome } from "./types.js";
 
@@ -23,6 +23,7 @@ async function runClaude(input: ClaudeRunInput): Promise<ClaudeRunOutcome> {
   };
   const parser = createClaudeStreamParser();
   let stderr = "";
+  let sawChunk = false;
   let exit: number | { error: unknown } | undefined;
 
   await emit({ type: "phase", phase: "generating" });
@@ -45,6 +46,7 @@ async function runClaude(input: ClaudeRunInput): Promise<ClaudeRunOutcome> {
         break;
       }
       if (next.done) break;
+      sawChunk = true;
       const chunk = next.value;
       if (chunk.type === "exit") exit = chunk.code;
       else if (chunk.type === "stderr") stderr = (stderr + chunk.data).slice(-STDERR_TAIL);
@@ -56,7 +58,7 @@ async function runClaude(input: ClaudeRunInput): Promise<ClaudeRunOutcome> {
   }
   for (const event of parser.end()) await emit(event);
 
-  const ending = settle(parser, exit, stderr, input.signal);
+  const ending = settle(parser, exit, sawChunk, stderr, input.signal);
   const sessionId = parser.sessionId;
   const externalSessionRef =
     ending.status === "ok" && sessionId
@@ -81,6 +83,7 @@ type Ending = Pick<ClaudeRunOutcome, "status" | "finishReason" | "error">;
 function settle(
   parser: ClaudeStreamParser,
   exit: number | { error: unknown } | undefined,
+  sawChunk: boolean,
   stderr: string,
   signal: AbortSignal | undefined,
 ): Ending {
@@ -91,7 +94,9 @@ function settle(
   if (signal?.aborted && exit !== 0) return { status: "cancelled" };
   if (typeof exit === "object") {
     const { error } = exit;
-    return failed("sandbox_error", error instanceof Error ? error.message : String(error));
+    const code =
+      !sawChunk && error instanceof SandboxEndedError ? "sandbox_ended" : "sandbox_error";
+    return failed(code, error instanceof Error ? error.message : String(error));
   }
   if (exit === 124) return failed("timeout", "claude ran past its timeout");
   const result = parser.result;
@@ -103,7 +108,8 @@ function settle(
 
 /** The shell command and its variables. Every argument is quoted; the prompt goes in on stdin. */
 function claudeCommand(input: ClaudeRunInput): { command: string; env: Record<string, string> } {
-  const disallowed = input.disallowedTools ?? DEFAULT_DISALLOWED_TOOLS;
+  const disallowed =
+    input.disallowedTools ?? (input.tools !== undefined ? [] : DEFAULT_DISALLOWED_TOOLS);
   const args = [
     input.binary ?? "claude",
     "-p",
@@ -111,7 +117,12 @@ function claudeCommand(input: ClaudeRunInput): { command: string; env: Record<st
     "stream-json",
     "--verbose",
     "--include-partial-messages",
+    ...(input.bare ? ["--bare"] : []),
     ...(input.resumeSessionId ? ["--resume", input.resumeSessionId] : []),
+    ...(input.forkSession ? ["--fork-session"] : []),
+    ...(input.tools !== undefined ? ["--tools", input.tools] : []),
+    ...(input.permissionMode ? ["--permission-mode", input.permissionMode] : []),
+    ...(input.allowedTools?.length ? ["--allowedTools", input.allowedTools.join(",")] : []),
     ...(disallowed.length ? ["--disallowedTools", disallowed.join(",")] : []),
     ...(input.mcpConfigPath ? ["--mcp-config", input.mcpConfigPath, "--strict-mcp-config"] : []),
     ...(input.appendSystemPrompt ? ["--append-system-prompt", input.appendSystemPrompt] : []),
@@ -130,6 +141,7 @@ function claudeCommand(input: ClaudeRunInput): { command: string; env: Record<st
   return {
     command,
     env: {
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
       ...input.env,
       CLAUDE_CONFIG_DIR: input.cliConfigDir,
       HOME: input.mountHomeDir,
