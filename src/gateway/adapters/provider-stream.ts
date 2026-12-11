@@ -8,7 +8,7 @@
  * owns what a stop or timeout means.
  */
 import type { GenerateResult, StreamEvent } from "../domain/index.js";
-import { hasBillableTokenUsage } from "../domain/metering.js";
+import { hasPartialOutput } from "../domain/metering.js";
 import { mapProviderHttpError, type ProviderErrorPatterns } from "./provider-http-error.js";
 
 const ABORTED = Symbol("aborted");
@@ -60,11 +60,10 @@ export async function* streamProvider<Frame>(spec: {
   } catch (err) {
     if (!signal?.aborted) {
       const partial = spec.result();
-      const hasPartial = partial.content.length > 0 || hasBillableTokenUsage(partial.usage);
       yield {
         type: "error",
         ...mapProviderHttpError(spec.normalizeError?.(err) ?? err, spec.errorPatterns),
-        ...(hasPartial ? { result: { ...partial, finishReason: "error" } } : {}),
+        ...(hasPartialOutput(partial) ? { result: { ...partial, finishReason: "error" } } : {}),
       };
       return;
     }

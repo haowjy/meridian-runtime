@@ -70,11 +70,12 @@ and stamps any terminal `result` (on `end` or `error`) with `missing_usage` when
 arrived. On Anthropic, a stream aborted after `message_start` and streamed output (before
 `message_delta`) sets `outputUsageIncomplete: true` so callers can keep the provider's input/cache
 usage and estimate output tokens from `content`. A timeout aborts the same signal and stays an
-error: `attempt-stream.ts` turns an `end` that follows a timeout into the timeout error, carrying
-the adapter's partial `result` (with `finishReason: "error"`) whenever committed output or provider
-usage/content accumulated so callers can preserve visible text and settle billing. Midstream
-transport errors in `provider-stream.ts` attach the same partial `result` when content or usage
-accumulated.
+error: `attempt-stream.ts` keeps reading until the envelope's `end` (events already buffered
+still reach the caller) and turns it into the timeout error, carrying the adapter's partial
+`result` (with `finishReason: "error"`) when content or provider usage accumulated, so callers keep
+the visible text and settle billing. It relies on every adapter running in the envelope; a timeout
+on a retried attempt drops that attempt's partial. A transport error the envelope catches attaches
+the same partial `result`.
 A stop before an attempt starts, including one during retry backoff, made no call and ends the
 stream with no events and no response.
 `ProviderConfig.continuousUsageStats` opts an OpenAI-compatible host (such as DeepInfra / vLLM)

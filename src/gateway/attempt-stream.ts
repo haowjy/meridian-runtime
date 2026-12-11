@@ -16,30 +16,28 @@ import {
   createModelAttemptSignal,
   DEFAULT_ATTEMPT_CEILING_MS,
   DEFAULT_ATTEMPT_STALL_MS,
-  getModelAttemptTimeout,
   type ModelAttemptTimeouts,
   modelAttemptTimeoutEvent,
 } from "./deadline.js";
 import {
-  type ContentPart,
   type GatewayConfig,
   type GenerateRequest,
   type GenerateResult,
   type ModelInfo,
   resolveCall,
   type StreamEvent,
-  type ToolCall,
 } from "./domain/index.js";
-import { hasBillableTokenUsage, withMissingUsageMetering } from "./domain/metering.js";
-import { parseToolCallArguments } from "./helpers/parse-tool-arguments.js";
+import {
+  hasBillableTokenUsage,
+  hasPartialOutput,
+  withMissingUsageMetering,
+} from "./domain/metering.js";
 import type { ProviderAdapter } from "./ports/provider-adapter.js";
-import type { Usage } from "./shapes/index.js";
 import { isCommittedOutputEvent, isFirstTokenEvent } from "./stream-events.js";
 
 const MAX_BUFFERED_BYTES = 1_048_576;
-/** Grace window after a terminal timeout for an adapter's immediate `end` event (streamProvider yields on the next microtask). */
-const TIMEOUT_DRAIN_MS = 50;
-const DRAIN_TIMED_OUT = Symbol("drain_timed_out");
+
+type ErrorEvent = Extract<StreamEvent, { type: "error" }>;
 
 interface ArrivingEvent {
   event: StreamEvent;
@@ -164,116 +162,10 @@ function elapsedMs(startedAt: number, endedAt: number): number {
   return Math.max(0, Math.round(endedAt - startedAt));
 }
 
-function hasPartialResult(result: GenerateResult): boolean {
-  return result.content.length > 0 || hasBillableTokenUsage(result.usage);
-}
-
-/**
- * Fallback accumulator for custom/scripted adapters that return or hang on timeout without
- * yielding an `end` event. Real `streamProvider` adapters always yield `end` on abort and win
- * over this fallback so provider metadata (signatures, block ordering, `outputUsageIncomplete`)
- * stays intact.
- */
-function createFallbackAccumulator(defaultModel: string, defaultProvider: string) {
-  let model = defaultModel;
-  let provider = defaultProvider;
-  const content: ContentPart[] = [];
-  const toolCalls = new Map<string, { id: string; name: string; arguments: string }>();
-  let usage: Usage = { inputTokens: 0, outputTokens: 0 };
-
-  return {
-    record(event: StreamEvent): void {
-      switch (event.type) {
-        case "start":
-          model = event.model;
-          provider = event.provider;
-          return;
-        case "text.delta":
-        case "reasoning.delta": {
-          if (!event.text) return;
-          const kind = event.type === "text.delta" ? "text" : "reasoning";
-          const last = content.at(-1);
-          if (last?.type === kind) last.text += event.text;
-          else content.push({ type: kind, text: event.text });
-          return;
-        }
-        case "tool_call.delta": {
-          const entry = toolCalls.get(event.id) ?? {
-            id: event.id,
-            name: event.name,
-            arguments: "",
-          };
-          if (event.name) entry.name = event.name;
-          entry.arguments += event.argumentsDelta;
-          toolCalls.set(event.id, entry);
-          return;
-        }
-        case "usage":
-          usage = event.usage;
-          return;
-      }
-    },
-    build(): GenerateResult {
-      const parts: ContentPart[] = [...content];
-      const calls: ToolCall[] = [];
-      for (const entry of toolCalls.values()) {
-        const parsed = parseToolCallArguments(entry.arguments);
-        const input = parsed.ok ? parsed.arguments : {};
-        const parseError = parsed.ok ? undefined : { raw: parsed.raw, message: parsed.message };
-        parts.push({
-          type: "tool_use",
-          toolCallId: entry.id,
-          toolName: entry.name,
-          input,
-          ...(parseError ? { inputParseError: parseError } : {}),
-        });
-        calls.push({
-          id: entry.id,
-          name: entry.name,
-          arguments: input,
-          ...(parseError ? { argumentsParseError: parseError } : {}),
-        });
-      }
-      return {
-        content: parts,
-        toolCalls: calls,
-        finishReason: "error",
-        usage,
-        model,
-        provider,
-      };
-    },
-  };
-}
-
-/**
- * After a terminal timeout, let a cooperating adapter (e.g. `streamProvider`) emit its immediate
- * `end` with the full accumulated result, bounded so a hung adapter cannot block teardown.
- */
-async function drainTimeoutResult(
-  buffer: EventBuffer,
-  fallback: ReturnType<typeof createFallbackAccumulator>,
-  timeoutMs: number,
-): Promise<{ result: GenerateResult; arrival: ArrivingEvent } | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<typeof DRAIN_TIMED_OUT>((resolve) => {
-    timer = setTimeout(() => resolve(DRAIN_TIMED_OUT), timeoutMs);
-  });
-  try {
-    while (true) {
-      const next = await Promise.race([buffer.next(), deadline]);
-      if (next === DRAIN_TIMED_OUT || next.done) return undefined;
-      const { event } = next.value;
-      if (event.type === "end") return { result: event.result, arrival: next.value };
-      if (event.type === "error" && event.result)
-        return { result: event.result, arrival: next.value };
-      fallback.record(event);
-    }
-  } catch {
-    return undefined;
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
+/** A timeout carries the adapter's partial result when it holds output or provider usage. */
+function withPartialResult(timeout: ErrorEvent, result: GenerateResult | undefined): ErrorEvent {
+  if (!result || !hasPartialOutput(result)) return timeout;
+  return { ...timeout, result: { ...result, finishReason: "error" } };
 }
 
 /** Gateway-level timeout policy. */
@@ -327,9 +219,8 @@ export async function* streamWithRetry(
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     // A stop that landed before this attempt started made no call, so it leaves no response.
     if (request.signal?.aborted) return;
-    let sawError: StreamEvent | undefined;
+    let failure: { event: ErrorEvent; arrival?: ArrivingEvent } | undefined;
     let emittedCommittedOutput = false;
-    const fallback = createFallbackAccumulator(model.id, model.provider);
     const attemptSignal = createModelAttemptSignal(request.signal, timeouts);
     const startedAt = now();
     const requestStartedAt = new Date().toISOString();
@@ -380,21 +271,6 @@ export async function* streamWithRetry(
     };
     void pump();
 
-    // A timeout ends the attempt at once with its error; a caller's stop ends in the adapter's `end`.
-    let timedOut!: (error: unknown) => void;
-    const stopped = new Promise<{ kind: "timeout"; error: unknown }>((resolve) => {
-      timedOut = (error) => resolve({ kind: "timeout", error });
-    });
-    const onAbort = () => {
-      const timeout = getModelAttemptTimeout(attemptSignal.signal);
-      if (timeout) timedOut(timeout);
-    };
-    attemptSignal.signal.addEventListener("abort", onAbort, { once: true });
-    const read = async (): Promise<IteratorResult<ArrivingEvent>> => {
-      const next = await Promise.race([stopped, buffer.next()]);
-      if ("kind" in next) throw next.error;
-      return next;
-    };
     const timeTerminalEvent = (arrival: ArrivingEvent): StreamEvent => {
       if (arrival.event.type !== "end" && arrival.event.type !== "error") return arrival.event;
       const terminal = arrival.event.result;
@@ -430,84 +306,47 @@ export async function* streamWithRetry(
         },
       };
     };
-    const attachPartial = (
-      base: Extract<StreamEvent, { type: "error" }>,
-      candidate: GenerateResult | undefined,
-    ): Extract<StreamEvent, { type: "error" }> => {
-      const resolved = candidate ?? fallback.build();
-      if (!emittedCommittedOutput && !hasPartialResult(resolved)) return base;
-      return { ...base, result: { ...resolved, finishReason: "error" } };
-    };
     try {
+      // Every production adapter runs in `streamProvider`, which ends at once after an abort with
+      // what accumulated, so a timeout is read here as an `end` (or error) like any other event.
       while (true) {
-        const next = await read();
-        if (next.done) break;
-        if (!attemptSignal.signal.aborted) attemptSignal.notifyProgress();
-        const { event } = next.value;
-        // If the attempt was killed by a timer, surface that timeout event (retryable) instead of
-        // whatever the SDK emitted — including an `end` that `streamProvider` yielded on abort.
-        if (event.type === "error") {
-          const base = modelAttemptTimeoutEvent(attemptSignal.signal) ?? event;
-          sawError = attachPartial(base, event.result);
-          if (emittedCommittedOutput || !sawError.retryable || attempt >= maxAttempts) {
-            yield timeTerminalEvent({ ...next.value, event: sawError });
-            return;
-          }
+        const next = await buffer.next();
+        if (next.done) {
+          const timeout = modelAttemptTimeoutEvent(attemptSignal.signal);
+          if (timeout) failure = { event: timeout };
           break;
         }
-        if (event.type === "end") {
-          const timeoutEvent = modelAttemptTimeoutEvent(attemptSignal.signal);
-          if (timeoutEvent) {
-            sawError = attachPartial(timeoutEvent, event.result);
-            if (emittedCommittedOutput || attempt >= maxAttempts) {
-              yield timeTerminalEvent({ ...next.value, event: sawError });
-              return;
-            }
+        if (!attemptSignal.signal.aborted) attemptSignal.notifyProgress();
+        const { event } = next.value;
+        if (event.type === "end" || event.type === "error") {
+          // A timer abort makes the adapter end with what accumulated: that is the timeout, not
+          // success, but its partial result is real output and usage the caller keeps and bills.
+          const timeout = modelAttemptTimeoutEvent(attemptSignal.signal);
+          if (timeout) {
+            failure = { event: withPartialResult(timeout, event.result), arrival: next.value };
             break;
           }
-          yield timeTerminalEvent(next.value);
-          return;
+          if (event.type === "end") {
+            yield timeTerminalEvent(next.value);
+            return;
+          }
+          failure = { event, arrival: next.value };
+          break;
         }
         emittedCommittedOutput ||= isCommittedOutputEvent(event);
-        fallback.record(event);
         yield event;
       }
     } catch (error) {
-      const timeoutEvent = modelAttemptTimeoutEvent(attemptSignal.signal);
-      if (timeoutEvent) {
-        sawError = timeoutEvent;
-        if (emittedCommittedOutput || attempt >= maxAttempts) {
-          const drained = await drainTimeoutResult(buffer, fallback, TIMEOUT_DRAIN_MS);
-          const terminalError = attachPartial(timeoutEvent, drained?.result);
-          yield timeTerminalEvent({
-            event: terminalError,
-            arrivedAt: drained?.arrival.arrivedAt ?? now(),
-            arrivedBeforeBackpressure: drained?.arrival.arrivedBeforeBackpressure ?? !backpressured,
-            estimatedBytes: 0,
-          });
-          return;
-        }
-      } else {
-        sawError = attachPartial(
-          {
-            type: "error",
-            code: "provider_error",
-            message: error instanceof Error ? error.message : String(error),
-            retryable: false,
-          },
-          undefined,
-        );
-        yield timeTerminalEvent({
-          event: sawError,
-          arrivedAt: now(),
-          arrivedBeforeBackpressure: !backpressured,
-          estimatedBytes: 0,
-        });
-        return;
-      }
+      failure = {
+        event: modelAttemptTimeoutEvent(attemptSignal.signal) ?? {
+          type: "error",
+          code: "provider_error",
+          message: error instanceof Error ? error.message : String(error),
+          retryable: false,
+        },
+      };
     } finally {
       buffer.finish();
-      attemptSignal.signal.removeEventListener("abort", onAbort);
       // Aborting first releases an SDK stream hung on a pending next(), which return() would queue behind.
       attemptSignal.abort();
       attemptSignal.cleanup();
@@ -518,16 +357,26 @@ export async function* streamWithRetry(
         .catch(() => undefined);
     }
 
-    if (sawError?.type === "error") {
-      if (sawError.retryable && attempt < maxAttempts) {
-        // Exponential backoff: wait before retrying, respecting parent abort.
-        await sleep(Math.min(Math.max(delay, sawError.retryAfterMs ?? 0), 60_000), request.signal);
-        delay = Math.min(delay * 2, maxDelay);
-        continue;
-      }
-      yield sawError;
-      return;
+    if (!failure) return;
+    if (failure.event.retryable && !emittedCommittedOutput && attempt < maxAttempts) {
+      // Exponential backoff: wait before retrying, respecting parent abort.
+      await sleep(
+        Math.min(Math.max(delay, failure.event.retryAfterMs ?? 0), 60_000),
+        request.signal,
+      );
+      delay = Math.min(delay * 2, maxDelay);
+      continue;
     }
+    yield timeTerminalEvent(
+      failure.arrival
+        ? { ...failure.arrival, event: failure.event }
+        : {
+            event: failure.event,
+            arrivedAt: now(),
+            arrivedBeforeBackpressure: !backpressured,
+            estimatedBytes: 0,
+          },
+    );
     return;
   }
 }

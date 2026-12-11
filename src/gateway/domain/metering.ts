@@ -11,3 +11,8 @@ export function withMissingUsageMetering(result: GenerateResult): GenerateResult
 export function hasBillableTokenUsage(usage: GenerateResult["usage"]): boolean {
   return usage.inputTokens > 0 || usage.outputTokens > 0;
 }
+
+/** A cut-short result still worth keeping: streamed content, or usage the provider billed. */
+export function hasPartialOutput(result: GenerateResult): boolean {
+  return result.content.length > 0 || hasBillableTokenUsage(result.usage);
+}
