@@ -126,8 +126,12 @@ async function createSandbox(
         const child = spawn("env", [...env, "bash", "-c", request.command], {
           cwd: workdir,
           detached: true,
-          stdio: ["ignore", "pipe", "pipe"],
+          stdio: ["pipe", "pipe", "pipe"],
         });
+        // A command that exits without reading stdin closes the pipe (EPIPE); not a host error.
+        child.stdin.on("error", () => {});
+        if (request.stdin !== undefined) child.stdin.end(request.stdin);
+        else child.stdin.end();
         child.stdout.setEncoding("utf8").on("data", (data: string) => {
           output({ type: "stdout", data });
         });
@@ -146,6 +150,7 @@ async function createSandbox(
           kill() {
             if (killed || child.pid === undefined) return;
             killed = true;
+            child.stdin?.destroy();
             const group = -child.pid;
             signalGroup(group, "SIGTERM");
             // Only while the command still holds its output open: once it has closed, the

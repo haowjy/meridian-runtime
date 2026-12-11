@@ -171,14 +171,25 @@ type Node =
 
 /**
  * The default `FakeExec`: a small part of bash, enough for the conformance suite and simple
- * product tests. Commands joined by `;` and `&`, `( ... )` groups, `echo [-n]` with `>&2` or
- * `> file`, `sleep <seconds>` and `exit <code>`; no quoting or variables. Anything else prints
- * `command not found` and exits 127. Like a real command whose children hold its output open,
- * it ends after its background jobs do.
+ * product tests. Commands joined by `;` and `&`, `( ... )` groups, `echo [-n]` and `cat` (reading
+ * `request.stdin`) with `>&2` or `> file`, `sleep <seconds>` and `exit <code>`; no quoting or
+ * variables. Anything else prints `command not found` and exits 127. Like a real command whose
+ * children hold its output open, it ends after its background jobs do.
  */
 export const fakeShell: FakeExec = async (request, io) => {
   const workdir = posix.resolve("/", io.sandbox.spec.workdir ?? "/");
   const jobs: Promise<unknown>[] = [];
+  let stdin = request.stdin;
+
+  const writeTarget = async (file: string, bytes: Uint8Array): Promise<number> => {
+    try {
+      await io.sandbox.writeFile(posix.resolve(workdir, file), bytes);
+      return 0;
+    } catch {
+      io.stderr(`bash: ${file}: Permission denied\n`);
+      return 1;
+    }
+  };
 
   const runSteps = async (steps: Step[]) => {
     let status = 0;
@@ -201,6 +212,23 @@ export const fakeShell: FakeExec = async (request, io) => {
       return 0;
     }
     if (name === "exit") throw new Exit(Number(args[0] ?? 0));
+    if (name === "cat") {
+      const input = stdin;
+      stdin = undefined;
+      if (input === undefined) {
+        return node.to && "file" in node.to ? writeTarget(node.to.file, new Uint8Array()) : 0;
+      }
+      if (node.to && "file" in node.to) {
+        const bytes = typeof input === "string" ? new TextEncoder().encode(input) : input;
+        return writeTarget(node.to.file, bytes);
+      }
+      const text = typeof input === "string" ? input : new TextDecoder().decode(input);
+      if (text.length > 0) {
+        if (node.to && "stderr" in node.to) io.stderr(text);
+        else io.stdout(text);
+      }
+      return 0;
+    }
     if (name !== "echo") {
       io.stderr(`bash: ${name}: command not found\n`);
       return 127;
@@ -209,17 +237,7 @@ export const fakeShell: FakeExec = async (request, io) => {
     const text = `${(noNewline ? args.slice(1) : args).join(" ")}${noNewline ? "" : "\n"}`;
     if (!node.to) io.stdout(text);
     else if ("stderr" in node.to) io.stderr(text);
-    else {
-      try {
-        await io.sandbox.writeFile(
-          posix.resolve(workdir, node.to.file),
-          new TextEncoder().encode(text),
-        );
-      } catch {
-        io.stderr(`bash: ${node.to.file}: Permission denied\n`);
-        return 1;
-      }
-    }
+    else return writeTarget(node.to.file, new TextEncoder().encode(text));
     return 0;
   };
 
