@@ -31,6 +31,7 @@ export interface FlySpriteCommandLike {
   kill(signal?: string): void;
   close(): void;
   once(event: "error", listener: (error: Error) => void): this;
+  once(event: "spawn", listener: () => void): this;
 }
 
 /** Subset of `@fly/sprites` `SpriteFilesystem` used by this backend. */
@@ -93,7 +94,10 @@ export interface FlySpritesSandboxBackendOptions {
 }
 
 export interface FlySpritesSandboxBackend extends SandboxBackend {
-  /** Permanently deletes a Sprite by name (useful when `deleteOnDestroy` is `false`). */
+  /**
+   * Permanently deletes a Sprite by its name, the `id` of its `Sandbox` or `SandboxRef` (useful
+   * when `deleteOnDestroy` is `false`).
+   */
   deletePersistent(name: string, signal?: AbortSignal): Promise<void>;
 }
 
@@ -285,8 +289,11 @@ function createFlySandbox(
           ...(Object.keys(env).length > 0 && { env }),
         });
         cmd.stdin.on("error", () => {});
-        if (request.stdin !== undefined) cmd.stdin.end(request.stdin);
-        else cmd.stdin.end();
+        // The SDK drops EOF and fails on input written before its WebSocket opens ('spawn').
+        cmd.once("spawn", () => {
+          if (request.stdin !== undefined) cmd.stdin.end(request.stdin);
+          else cmd.stdin.end();
+        });
         cmd.stdout.setEncoding("utf8").on("data", (data: string) => {
           output({ type: "stdout", data });
         });

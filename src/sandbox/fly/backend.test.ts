@@ -236,6 +236,11 @@ class MockSpritesClient implements FlySpritesClientLike {
         const stderr = new PassThrough();
         const emitter = new EventEmitter();
         const killed = new AbortController();
+        let open = false;
+        setTimeout(() => {
+          open = true;
+          emitter.emit("spawn");
+        }, 5);
         const shellCmd = args[1] ?? "";
         const cwd = options.cwd ?? "/";
         const fs = makeFs("/");
@@ -253,11 +258,14 @@ class MockSpritesClient implements FlySpritesClientLike {
                 : undefined,
             );
           };
+          // Like the SDK: input or EOF sent before the socket opens ('spawn') is an error or lost.
           stdin.on("data", (chunk: Buffer | string) => {
-            chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
+            if (!open) emitter.emit("error", new Error("WebSocket not open"));
+            else chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
           });
-          stdin.once("end", finish);
-          stdin.once("close", finish);
+          stdin.once("end", () => {
+            if (open) finish();
+          });
           killed.signal.addEventListener("abort", finish, { once: true });
         });
 
@@ -306,7 +314,7 @@ class MockSpritesClient implements FlySpritesClientLike {
             stdout.end();
             stderr.end();
           },
-          once(event, listener) {
+          once(event: string, listener: (error: Error) => void) {
             emitter.once(event, listener);
             return cmd;
           },

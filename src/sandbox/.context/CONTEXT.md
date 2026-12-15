@@ -48,18 +48,23 @@ local `docker` CLI. Two constraints shape it:
 
 - `read-only` mounts are passed as `--mount type=tmpfs,destination=<path>,readonly` rather than
   `chmod 555`, because container images typically run as root and root ignores permission bits.
-- `docker exec` starts its entrypoint in its own session/process group (`PID == PGID`). Recording
-  `$$` before `exec bash -c` preserves that PGID without `setsid -w` (which prints to stderr when
-  killed), so timeouts, aborts, early stops and `destroy` signal `-PGID` inside the container and
-  reap background children.
+- `docker exec` starts its entrypoint in its own session/process group (`PID == PGID`). The
+  wrapper prints `$$` as the first line of stderr before `exec bash -c`, which keeps that PGID
+  without `setsid -w` (which prints to stderr when killed) or a pid file in the container, so
+  timeouts, aborts, early stops and `destroy` signal `-PGID` inside the container and reap
+  background children.
 - Labels are namespaced under `labelNamespace` (default `meridian.sandbox.`) with a `managed=1`
-  marker so `list({})` never returns unrelated containers on the host daemon.
+  marker so `list({})` never returns unrelated containers on the host daemon, and `reuseByName`
+  never adopts (and later removes) a container it did not create.
+- Only `network: none` isolates. Docker has no TLS-name or single-address egress filter, so
+  `hosts` and `ipv4` get the default bridge network with full egress.
 
 ## The Fly Sprites backend
 
 `createFlySpritesSandboxBackend` wraps `@fly/sprites` (`SpritesClient`) with an injectable
 `FlySpritesClientLike` seam so tests run with no network or credentials.
 
+- `SandboxSpec.image` is not used: Sprites have no image choice, every Sprite runs Fly's own.
 - `SandboxSpec.labels` are encoded as `key=value` entries in Sprite `labels: string[]` (URI-encoded
   for losslessness). `SandboxSpec.network` maps to Fly's host-enforced network policy
   (`kind: "none"` denies `*`; `kind: "hosts"` allows each host then denies `*`).

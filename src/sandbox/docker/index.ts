@@ -49,8 +49,9 @@ const EXIT_TOO_LARGE = 45;
  * A Linux container `SandboxBackend` backed by the local Docker CLI.
  *
  * Each sandbox is a detached container (`sleep infinity`) with `--init`. `read-only` mounts are
- * mounted as read-only tmpfs so even root inside the container cannot write to them. Commands
- * record their `docker exec` process group id before `exec bash -c` so timeouts, aborts, early
+ * mounted as read-only tmpfs so even root inside the container cannot write to them. Only
+ * `network: none` isolates; `hosts` and `ipv4` get full egress, which Docker cannot filter. Commands
+ * report their `docker exec` process group id before `exec bash -c` so timeouts, aborts, early
  * reader stops and `destroy()` kill the whole process group inside the container.
  */
 export function createDockerSandboxBackend(
@@ -83,6 +84,10 @@ export function createDockerSandboxBackend(
 
       if (reuseByName) {
         const existing = await inspectContainerState(docker, containerName, signal);
+        const owned = existing && (await isManaged(docker, existing.id, managedLabel, signal));
+        if (existing && !owned) {
+          throw new Error(`container ${containerName} exists and is not a sandbox of this backend`);
+        }
         if (existing) {
           id = existing.id;
           if (!existing.running) {
@@ -286,23 +291,14 @@ function createDockerSandbox(
     exec(request, signal) {
       return runCommand(request, signal, running, (output) => {
         assertLive();
-        const pidFile = `/tmp/.ms-pgid-${randomBytes(6).toString("hex")}`;
         const args = ["exec", "-i", "-w", workdir];
         for (const [key, value] of Object.entries({ ...spec.env, ...request.env })) {
           args.push("-e", `${key}=${value}`);
         }
-        // `docker exec` starts the entrypoint in its own session/process group (PID == PGID).
-        // Recording `$$` before `exec bash -c` preserves that PGID so killing `-PGID` stops
-        // background children too without touching stdin.
-        args.push(
-          id,
-          "bash",
-          "-c",
-          'echo $$ > "$1"; shift; exec bash -c "$1"',
-          "_",
-          pidFile,
-          request.command,
-        );
+        // `docker exec` starts its process as a process group leader, and `exec` keeps that pid, so
+        // `$$` is the command's process group. It arrives as the first line of stderr, which keeps
+        // the container's filesystem untouched.
+        args.push(id, "bash", "-c", 'echo $$ >&2; exec bash -c "$1"', "_", request.command);
 
         const child = spawn(docker, args, { stdio: ["pipe", "pipe", "pipe"] });
         child.stdin.on("error", () => {});
@@ -311,13 +307,31 @@ function createDockerSandbox(
         child.stdout.setEncoding("utf8").on("data", (data: string) => {
           output({ type: "stdout", data });
         });
+
+        let group: string | undefined;
+        let head = "";
+        let pending: "TERM" | "KILL" | undefined;
+        const signalGroup = (sig: "TERM" | "KILL") => {
+          if (group === undefined) pending = sig;
+          else if (group) void killContainerGroup(docker, id, group, sig);
+        };
         child.stderr.setEncoding("utf8").on("data", (data: string) => {
-          output({ type: "stderr", data });
+          if (group !== undefined) return output({ type: "stderr", data });
+          head += data;
+          const newline = head.indexOf("\n");
+          if (newline < 0) return;
+          const line = head.slice(0, newline);
+          // Anything else first is docker's own error: the command never started.
+          group = /^\d+$/.test(line) ? line : "";
+          const rest = group ? head.slice(newline + 1) : head;
+          if (rest) output({ type: "stderr", data: rest });
+          if (pending) signalGroup(pending);
         });
 
         const done = new Promise<number>((resolve, reject) => {
           child.once("error", reject);
           child.once("close", (code, signalName) => {
+            if (group === undefined && head) output({ type: "stderr", data: head });
             resolve(code ?? 128 + (signalName ? constants.signals[signalName] : 0));
           });
         });
@@ -329,9 +343,9 @@ function createDockerSandbox(
             if (killed) return;
             killed = true;
             child.stdin.destroy();
-            void killContainerGroup(docker, id, pidFile, "TERM");
+            signalGroup("TERM");
             const escalate = setTimeout(() => {
-              void killContainerGroup(docker, id, pidFile, "KILL");
+              signalGroup("KILL");
               child.kill("SIGKILL");
             }, KILL_GRACE_MS);
             void done.finally(() => clearTimeout(escalate)).catch(() => {});
@@ -483,6 +497,21 @@ async function inspectContainerState(
   };
 }
 
+async function isManaged(
+  docker: string,
+  id: string,
+  managedLabel: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const result = await runDockerChecked(
+    docker,
+    ["inspect", "--format", "{{json .Config.Labels}}", id],
+    { signal },
+  );
+  const labels = JSON.parse(result.stdout.toString("utf8")) as Record<string, string> | null;
+  return labels?.[managedLabel] === "1";
+}
+
 async function queryContainerExitCode(docker: string, id: string): Promise<number | null> {
   const state = await inspectContainerState(docker, id).catch(() => undefined);
   if (!state) return KILLED;
@@ -493,7 +522,7 @@ async function queryContainerExitCode(docker: string, id: string): Promise<numbe
 async function killContainerGroup(
   docker: string,
   id: string,
-  pidFile: string,
+  group: string,
   sig: "TERM" | "KILL",
 ): Promise<void> {
   await runDocker(docker, [
@@ -501,10 +530,10 @@ async function killContainerGroup(
     id,
     "bash",
     "-c",
-    'for i in 1 2 3 4 5; do [ -s "$1" ] && break; sleep 0.05; done; p=$(cat "$1" 2>/dev/null); [ -n "$p" ] && kill -"$2" -- -"$p" 2>/dev/null; [ "$2" = "KILL" ] && rm -f "$1"; exit 0',
+    'kill -"$1" -- -"$2" 2>/dev/null; exit 0',
     "_",
-    pidFile,
     sig,
+    group,
   ]).catch(() => {});
 }
 
