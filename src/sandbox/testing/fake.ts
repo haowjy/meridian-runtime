@@ -7,6 +7,7 @@ import {
   SandboxEndedError,
   type SandboxSpec,
 } from "../index.js";
+import { mountOf } from "../mounts.js";
 
 /** What a fake command is handed. `signal` fires when the command is killed; stop then. */
 export interface FakeExecIo {
@@ -126,10 +127,9 @@ function createSandbox(spec: SandboxSpec, run: FakeExec, forget: () => void): Fa
       assertLive();
       signal?.throwIfAborted();
       const target = absolute(path);
-      const mount = mounts
-        .filter((m) => m.path === "/" || target === m.path || target.startsWith(`${m.path}/`))
-        .sort((a, b) => b.path.length - a.path.length)[0];
-      if (mount?.access === "read-only") throw new Error(`${target} is in a read-only mount`);
+      if (mountOf(mounts, target)?.access === "read-only") {
+        throw new Error(`${target} is in a read-only mount`);
+      }
       if (dirs.has(target)) throw new Error(`${target} is a directory`);
       addDir(posix.dirname(target));
       files.set(target, bytes.slice());

@@ -7,10 +7,10 @@ import {
   type Sandbox,
   type SandboxBackend,
   SandboxEndedError,
-  type SandboxMount,
   type SandboxRef,
   type SandboxSpec,
 } from "../index.js";
+import { mountOf } from "../mounts.js";
 
 export interface UnisolatedLocalBackendOptions {
   /** Where each sandbox's directory is made. Default: the OS temporary directory. */
@@ -197,15 +197,6 @@ async function createSandbox(
       return { ok: true, entries, more: found.length > limit };
     },
   };
-}
-
-/** The innermost mount holding `path`. */
-function mountOf(mounts: SandboxMount[], path: string): SandboxMount | undefined {
-  return mounts
-    .filter(
-      (mount) => mount.path === "/" || path === mount.path || path.startsWith(`${mount.path}/`),
-    )
-    .sort((a, b) => b.path.length - a.path.length)[0];
 }
 
 function missingAsUndefined(error: NodeJS.ErrnoException): undefined {
