@@ -81,6 +81,14 @@
       "types": "./dist/sandbox/index.d.ts",
       "default": "./dist/sandbox/index.js"
     },
+    "./sandbox/docker": {
+      "types": "./dist/sandbox/docker/index.d.ts",
+      "default": "./dist/sandbox/docker/index.js"
+    },
+    "./sandbox/fly": {
+      "types": "./dist/sandbox/fly/index.d.ts",
+      "default": "./dist/sandbox/fly/index.js"
+    },
     "./sandbox/local": {
       "types": "./dist/sandbox/local/index.d.ts",
       "default": "./dist/sandbox/local/index.js"
@@ -142,6 +150,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",
+    "@fly/sprites": "^0.3.0",
     "@google/genai": "^3.3.0",
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@modelcontextprotocol/client": "^2.4.0",

@@ -178,6 +178,9 @@ importers:
       '@anthropic-ai/sdk':
         specifier: ^1.8.0
         version: 1.8.0(zod@4.6.7)
+      '@fly/sprites':
+        specifier: ^0.3.0
+        version: 0.3.0
       '@google/genai':
         specifier: ^3.3.0
         version: 3.3.0
@@ -335,6 +338,12 @@ packages:
 
   '@emnapi/wasi-threads@2.2.0':
     resolution: {integrity: sha512-JP7OYH38Q7+pyTAe14raZHLQIK7BDKbdwji+Xi3pcd/6QkJYQH3SX4wu6EplGrGJWRepoNzedfm0G3B9Z4e9Rw==}
+
+  '@fly/sprites@0.3.0':
+    resolution: {integrity: sha512-FNfOTjAvlR546J2kLMIjXPcad230J0ErfKYX7Lc/1sJ8DHtkKExu/k6HZYHGu0t4YT8s1gHwMkBZfdv7ppfULA==}
+    engines: {node: '>=24.0.0'}
+    bundledDependencies:
+      - '@fly/client-signals'
 
   '@google/genai@3.3.0':
     resolution: {integrity: sha512-XLjXedj0X8UrULZz1GnlTMSQxBDFdr+NCKZkOBaSVVYqmK30C6FCnKW31Ppn0ItO9DpNspCHFui257kPNpumKQ==}
@@ -1594,6 +1603,8 @@ snapshots:
     dependencies:
       tslib: 2.9.1
     optional: true
+
+  '@fly/sprites@0.3.0': {}
 
   '@google/genai@3.3.0':
     dependencies:
