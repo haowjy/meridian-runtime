@@ -56,12 +56,10 @@ export function createUnisolatedLocalBackend(
         throw error;
       }
     },
-    async *list(labels, signal) {
+    async *list(signal) {
       for (const sandbox of [...live.values()]) {
         signal?.throwIfAborted();
-        if (Object.entries(labels).every(([key, value]) => sandbox.labels[key] === value)) {
-          yield sandbox satisfies SandboxRef;
-        }
+        yield sandbox satisfies SandboxRef;
       }
     },
   };
@@ -105,7 +103,6 @@ async function createSandbox(
 
   return {
     id,
-    labels: { ...spec.labels },
     async exitCode() {
       return exitCode;
     },

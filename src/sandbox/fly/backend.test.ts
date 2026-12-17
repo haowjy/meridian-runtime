@@ -9,18 +9,21 @@ import {
   type FlyCheckpointInfo,
   type FlyNetworkPolicy,
   type FlySpriteCommandLike,
+  type FlySpriteConfig,
   type FlySpriteInfo,
   FlySpritesApiError,
   type FlySpritesClientLike,
   goldenSpriteName,
+  prepareImage,
   toNetworkPolicy,
 } from "./index.js";
 
 interface MockSpriteRecord {
   name: string;
-  imageUrl?: string;
+  config?: FlySpriteConfig;
   labels: string[];
   status: string;
+  createdAtMs: number;
   networkPolicy?: FlyNetworkPolicy;
   checkpoints: FlyCheckpointInfo[];
   files: Map<string, Buffer>;
@@ -33,7 +36,9 @@ class MockSpritesClient implements FlySpritesClientLike {
   readonly deleted: string[] = [];
   readonly created: string[] = [];
   readonly forked: { source: string; checkpointId: string; target: string }[] = [];
+  listCheckpointsCalls = 0;
   statusError: Error | null = null;
+  private clock = 1_700_000_000_000;
 
   async createSprite(
     name: string,
@@ -42,11 +47,17 @@ class MockSpritesClient implements FlySpritesClientLike {
     if (this.sprites.has(name)) {
       throw new FlySpritesApiError(`Sprite ${name} already exists`, 409, "already_exists");
     }
+    this.clock += 1_000;
     const record: MockSpriteRecord = {
       name,
-      imageUrl: options.imageUrl,
+      config: {
+        imageUrl: options.imageUrl,
+        cpus: options.cpus,
+        ramGiB: options.ramGiB,
+      },
       labels: [...(options.labels ?? [])],
       status: "running",
+      createdAtMs: this.clock,
       checkpoints: [],
       files: new Map(),
       dirs: new Set(["/"]),
@@ -88,15 +99,17 @@ class MockSpritesClient implements FlySpritesClientLike {
     if (!record) {
       throw new FlySpritesApiError(`Sprite ${spriteName} not found`, 404, "not_found");
     }
+    this.clock += 100;
     const cp: FlyCheckpointInfo = {
       id: `v${record.checkpoints.length + 1}`,
-      createTime: new Date().toISOString(),
+      createTime: new Date(this.clock).toISOString(),
     };
     record.checkpoints.push(cp);
     return cp;
   }
 
   async listCheckpoints(spriteName: string): Promise<FlyCheckpointInfo[]> {
+    this.listCheckpointsCalls++;
     const record = this.sprites.get(spriteName);
     if (!record) {
       throw new FlySpritesApiError(`Sprite ${spriteName} not found`, 404, "not_found");
@@ -119,11 +132,13 @@ class MockSpritesClient implements FlySpritesClientLike {
     if (this.sprites.has(newSpriteName)) {
       throw new FlySpritesApiError(`Sprite ${newSpriteName} already exists`, 409, "already_exists");
     }
+    this.clock += 1_000;
     const record: MockSpriteRecord = {
       name: newSpriteName,
-      imageUrl: source.imageUrl,
+      config: source.config ? { ...source.config } : undefined,
       labels: [...source.labels],
       status: "running",
+      createdAtMs: this.clock,
       checkpoints: [],
       files: new Map([...source.files.entries()].map(([k, v]) => [k, Buffer.from(v)])),
       dirs: new Set(source.dirs),
@@ -211,7 +226,8 @@ class MockSpritesClient implements FlySpritesClientLike {
       const input = await stdinReady;
       if (!record || record.status === "deleting") return 1;
       try {
-        // Handle internal helper scripts for mkdir, chmod, readFile, listDirectory.
+        if (script === "true") return 0;
+        if (script === "false") return 1;
         if (script === 'mkdir -p -- "$@"') {
           for (const dir of scriptArgs) addDir(record, posix.resolve("/", dir));
           return 0;
@@ -309,6 +325,8 @@ function toInfo(record: MockSpriteRecord): FlySpriteInfo {
     name: record.name,
     status: record.status,
     labels: [...record.labels],
+    config: record.config ? { ...record.config } : undefined,
+    createdAtMs: record.createdAtMs,
   };
 }
 
@@ -338,14 +356,17 @@ describe("fly sprites 2 sandbox backend", () => {
   });
 
   beforeAll(async () => {
-    await sharedBackend.prepareImage(TEST_IMAGE, { app: "test", env: "unit" });
+    await prepareImage({
+      client: sharedClient,
+      namePrefix: "test-",
+      image: TEST_IMAGE,
+      cpu: 1,
+      memoryMiB: 512,
+    });
   });
 
   describeSandboxBackend("fly sprites 2 (mock client)", () => sharedBackend, {
     spec: { image: TEST_IMAGE },
-    unsupported: {
-      list: "Sprites 2 forks inherit the golden Sprite's labels rather than taking per-create labels",
-    },
     async removeExternally(box) {
       await sharedClient.deleteSprite(box.id);
     },
@@ -381,62 +402,141 @@ describe("fly sprites 2 sandbox backend", () => {
     });
   });
 
-  it("prepares golden image once, forks on create, lists forks by key:value labels without golden, and enforces name limits", async () => {
+  it("prepares goldens with smoke check, redoes half-made goldens, prunes to newest 2, and checks resources", async () => {
     const client = new MockSpritesClient();
-    const backend = createFlySpritesSandboxBackend({ client, namePrefix: "flow-staging-" });
-    const image = "ubuntu:24.04";
-    const spec: SandboxSpec = {
+    const prefix = "flow-staging-";
+    const backend = createFlySpritesSandboxBackend({ client, namePrefix: prefix });
+    const imageV1 = "ghcr.io/haowjy/meridian-writer-distro:1.0.0";
+    const imageV2 = "ghcr.io/haowjy/meridian-writer-distro:2.0.0";
+    const imageV3 = "ghcr.io/haowjy/meridian-writer-distro:3.0.0";
+
+    // Boot check reports not ready before prepareImage.
+    expect(await backend.checkImage(imageV1, { cpu: 2, memoryMiB: 2048 })).toMatchObject({
+      ready: false,
+      goldenName: goldenSpriteName(imageV1, prefix),
+    });
+
+    // Smoke failure deletes the golden and throws.
+    await expect(
+      prepareImage({
+        client,
+        namePrefix: prefix,
+        image: imageV1,
+        cpu: 2,
+        memoryMiB: 2048,
+        smokeCommand: "false",
+      }),
+    ).rejects.toThrow(/Smoke command failed/);
+    expect(client.sprites.has(goldenSpriteName(imageV1, prefix))).toBe(false);
+
+    // Half-made golden (exists without checkpoint) is deleted and redone.
+    const g1 = goldenSpriteName(imageV1, prefix);
+    await client.createSprite(g1, { imageUrl: imageV1, cpus: 2, ramGiB: 2 });
+    const prep1 = await prepareImage({
+      client,
+      namePrefix: prefix,
+      image: imageV1,
+      cpu: 2,
+      memoryMiB: 2048,
+      labels: { app: "meridian-flow", env: "staging" },
+      smokeCommand: "true",
+    });
+    expect(prep1).toEqual({ goldenName: g1, checkpointId: "v1", created: true, pruned: [] });
+    expect(client.sprites.get(g1)?.labels).toEqual(["app:meridian-flow", "env:staging"]);
+
+    // Idempotent second call does nothing.
+    const prep1Again = await prepareImage({
+      client,
+      namePrefix: prefix,
+      image: imageV1,
+      cpu: 2,
+      memoryMiB: 2048,
+    });
+    expect(prep1Again).toEqual({ goldenName: g1, checkpointId: "v1", created: false, pruned: [] });
+
+    // Boot check passes and caches the checkpoint id.
+    expect(await backend.checkImage(imageV1, { cpu: 2, memoryMiB: 2048 })).toEqual({
+      ready: true,
+      goldenName: g1,
+      checkpointId: "v1",
+    });
+    expect(await backend.checkImage(imageV1, { cpu: 4, memoryMiB: 2048 })).toMatchObject({
+      ready: false,
+    });
+
+    // create() rejects a spec whose resources don't match the golden.
+    await expect(
+      backend.create({
+        name: "writer",
+        image: imageV1,
+        cpu: 4,
+        memoryMiB: 2048,
+        network: { kind: "internet" },
+        mounts: [],
+      }),
+    ).rejects.toThrow(/prepareImage/);
+
+    // create() uses cached checkpoint id without re-querying listCheckpoints.
+    const callsBefore = client.listCheckpointsCalls;
+    const box = await backend.create({
       name: "writer--with__very_long_name_that_exceeds_sixty_four_bytes_easily_1234567890",
-      labels: { ignored: "on-fork" },
-      image,
+      image: imageV1,
       cpu: 2,
       memoryMiB: 2048,
       network: { kind: "internet" },
       mounts: [],
       workdir: "/workspace",
-    };
-
-    await expect(backend.create(spec)).rejects.toThrow(/prepareImage/);
-
-    await backend.prepareImage(image, { app: "meridian-flow", env: "staging" });
-    const golden = goldenSpriteName(image, "flow-staging-");
-    expect(client.sprites.get(golden)?.imageUrl).toBe(image);
-    expect(client.sprites.get(golden)?.labels).toEqual(["app:meridian-flow", "env:staging"]);
-    expect(client.sprites.get(golden)?.checkpoints).toHaveLength(1);
-
-    // Idempotent: second prepareImage does nothing.
-    await backend.prepareImage(image, { app: "meridian-flow", env: "staging" });
-    expect(client.created).toEqual([golden]);
-    expect(client.sprites.get(golden)?.checkpoints).toHaveLength(1);
-
-    const box = await backend.create(spec);
+    });
+    expect(client.listCheckpointsCalls).toBe(callsBefore);
+    expect(box.id.startsWith(`${prefix}s-`)).toBe(true);
     expect(Buffer.byteLength(box.id, "utf8")).toBeLessThanOrEqual(64);
     expect(box.id).not.toContain("--");
-    expect(box.id.startsWith("flow-staging-")).toBe(true);
-    // Network kind "internet" sets no network policy on Sprites 2.
     expect(client.sprites.get(box.id)?.networkPolicy).toBeUndefined();
-    // Labels inherited from golden Sprite.
-    expect(box.labels).toEqual({ app: "meridian-flow", env: "staging" });
 
-    // List returns forks matching labels, never the golden Sprite.
-    const listed: string[] = [];
-    for await (const ref of backend.list({ app: "meridian-flow", env: "staging" })) {
-      listed.push(ref.id);
-    }
-    expect(listed).toEqual([box.id]);
-
-    // Deleting status counts as ended for exitCode() and is skipped by list().
-    const rec = client.sprites.get(box.id);
-    if (rec) rec.status = "deleting";
-    expect(await box.exitCode()).toBe(137);
-    const listedWhileDeleting: string[] = [];
-    for await (const ref of backend.list({})) {
-      listedWhileDeleting.push(ref.id);
-    }
-    expect(listedWhileDeleting).toEqual([]);
+    // Preparing v2 and v3 keeps newest 2 goldens (v2, v3) and prunes v1.
+    const prep2 = await prepareImage({
+      client,
+      namePrefix: prefix,
+      image: imageV2,
+      cpu: 2,
+      memoryMiB: 2048,
+    });
+    expect(prep2.pruned).toEqual([]);
+    const prep3 = await prepareImage({
+      client,
+      namePrefix: prefix,
+      image: imageV3,
+      cpu: 2,
+      memoryMiB: 2048,
+    });
+    expect(prep3.pruned).toEqual([g1]);
+    expect(client.sprites.has(g1)).toBe(false);
+    expect(client.sprites.has(prep2.goldenName)).toBe(true);
+    expect(client.sprites.has(prep3.goldenName)).toBe(true);
 
     await box.destroy();
-    expect(client.deleted).toContain(box.id);
+  });
+
+  it("list() returns only s- sandboxes (including error status), skipping g-, v-, sibling prefixes, and deleting", async () => {
+    const client = new MockSpritesClient();
+    const prefix = "flow-staging-";
+    const backend = createFlySpritesSandboxBackend({ client, namePrefix: prefix });
+
+    await client.createSprite(`${prefix}s-live-11111111`, {});
+    const errRec = await client.createSprite(`${prefix}s-broken-22222222`, {});
+    const delRec = await client.createSprite(`${prefix}s-dying-33333333`, {});
+    await client.createSprite(`${prefix}g-abcdef123456`, {});
+    await client.createSprite(`${prefix}v-claude-login`, {});
+    await client.createSprite("flow-staging-2-s-other-44444444", {});
+
+    const errSprite = client.sprites.get(errRec.name);
+    if (errSprite) errSprite.status = "error";
+    const delSprite = client.sprites.get(delRec.name);
+    if (delSprite) delSprite.status = "deleting";
+
+    const listed: string[] = [];
+    for await (const ref of backend.list()) listed.push(ref.id);
+    expect(listed.sort()).toEqual([`${prefix}s-broken-22222222`, `${prefix}s-live-11111111`]);
   });
 
   it("requires either token or client", () => {

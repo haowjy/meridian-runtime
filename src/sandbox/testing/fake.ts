@@ -71,12 +71,10 @@ export function createFakeSandboxBackend(options: { exec?: FakeExec } = {}): Fak
       live.add(sandbox);
       return sandbox;
     },
-    async *list(labels, signal) {
+    async *list(signal) {
       for (const sandbox of [...live]) {
         signal?.throwIfAborted();
-        if (Object.entries(labels).every(([key, value]) => sandbox.labels[key] === value)) {
-          yield sandbox;
-        }
+        yield sandbox;
       }
     },
   };
@@ -118,7 +116,6 @@ function createSandbox(
 
   const sandbox: FakeSandbox = {
     id: `${spec.name}-${crypto.randomUUID().slice(0, 8)}`,
-    labels: { ...spec.labels },
     spec,
     requests,
     async exitCode() {

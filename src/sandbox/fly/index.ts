@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { type SpawnOptions, SpritesClient } from "@fly/sprites";
-import { KILLED, runCommand, type StopCommand, untilEnded } from "../command.js";
+import { KILLED, runCommand, type StopCommand, timerMs, untilEnded } from "../command.js";
 import {
   type Sandbox,
   type SandboxBackend,
@@ -19,6 +19,19 @@ const DEFAULT_BASE_URL = "https://api.sprites.dev";
 const MAX_SPRITE_NAME_BYTES = 64;
 const GOLDEN_HASH_LENGTH = 12;
 const RANDOM_SUFFIX_BYTES = 4; // 8 hex chars
+const DEFAULT_KEEP_GOLDENS = 2;
+const DEFAULT_SMOKE_TIMEOUT_SECONDS = 60;
+const DELETE_WAIT_TIMEOUT_MS = 30_000;
+const DELETE_POLL_MS = 500;
+
+/**
+ * Name segments under `namePrefix`:
+ * - `<prefix>s-<name>-<rand>` — disposable sandboxes (listed by `list()`)
+ * - `<prefix>g-<key>` — golden image Sprites (managed by `prepareImage()`)
+ * - `<prefix>v-<volume>` — reserved for persistent volume Sprites
+ */
+const SANDBOX_SEGMENT = "s-";
+const GOLDEN_SEGMENT = "g-";
 
 /** How long a killed remote command has after SIGTERM before SIGKILL + close. */
 const KILL_GRACE_MS = 2_000;
@@ -36,11 +49,19 @@ export interface FlyNetworkPolicy {
   rules: FlyPolicyRule[];
 }
 
+export interface FlySpriteConfig {
+  readonly imageUrl?: string;
+  readonly cpus?: number;
+  readonly ramGiB?: number;
+}
+
 export interface FlySpriteInfo {
   readonly name: string;
   readonly id?: string;
   readonly status?: string;
   readonly labels: readonly string[];
+  readonly config?: FlySpriteConfig;
+  readonly createdAtMs?: number;
 }
 
 export interface FlyCheckpointInfo {
@@ -118,27 +139,171 @@ export interface FlySpritesSandboxBackendOptions {
   timeoutMs?: number;
   /** Enable multiplexed WebSocket control mode for exec. */
   controlMode?: boolean;
-  /** Optional prefix applied to Sprite names and used to scope `list()`. */
+  /**
+   * Deployment scope prefix applied to Sprite names. Sandboxes live under `<namePrefix>s-`,
+   * goldens under `<namePrefix>g-`, and `<namePrefix>v-` is reserved for persistent volumes.
+   */
   namePrefix?: string;
   /** Injectable Sprites 2 client for deterministic testing without live credentials. */
   client?: FlySpritesClientLike;
 }
 
-export interface FlySpritesSandboxBackend extends SandboxBackend {
-  /**
-   * Ensures a golden Sprite `<namePrefix>image-<hash>` exists for `image` with `labels` and at
-   * least one checkpoint. Requires a token allowed to choose images and set labels. Idempotent:
-   * does nothing if the golden Sprite already has a checkpoint.
-   */
-  prepareImage(image: string, labels: Record<string, string>, signal?: AbortSignal): Promise<void>;
+export interface FlyGoldenCheckResult {
+  ready: boolean;
+  goldenName: string;
+  checkpointId?: string;
+  reason?: string;
 }
 
-/** Deterministic golden Sprite name for an OCI image reference and optional `namePrefix`. */
+export interface FlySpritesSandboxBackend extends SandboxBackend {
+  /**
+   * Cheap check (for server boot) that the golden Sprite for `image` exists, has a checkpoint, and
+   * (when `cpu`/`memoryMiB` are given) matches the requested resources. Populates the in-process
+   * checkpoint cache when ready.
+   */
+  checkImage(
+    image: string,
+    opts?: { cpu?: number; memoryMiB?: number; signal?: AbortSignal },
+  ): Promise<FlyGoldenCheckResult>;
+}
+
+export interface PrepareFlySpritesImageOptions {
+  /** OCI image reference (for example, `ghcr.io/org/image:1.0.0`). */
+  image: string;
+  /** vCPUs baked into the golden Sprite (1–16). */
+  cpu: number;
+  /** Memory in MiB baked into the golden Sprite (`max_ram_gb = memoryMiB / 1024`). */
+  memoryMiB: number;
+  /** Deployment scope prefix matching `createFlySpritesSandboxBackend({ namePrefix })`. */
+  namePrefix?: string;
+  /** Optional `key:value` labels applied to the golden Sprite. */
+  labels?: Record<string, string>;
+  /**
+   * Shell command run inside the golden Sprite before checkpointing. Must exit 0 for the golden to
+   * be considered ready. Default: `"true"`.
+   */
+  smokeCommand?: string;
+  /** Timeout for `smokeCommand` in seconds. Default: `60`. */
+  smokeTimeoutSeconds?: number;
+  /** Number of newest golden Sprites to keep in `<namePrefix>g-`. Default: `2`. */
+  keepGoldens?: number;
+  /** Unrestricted Fly Sprites API token. Required unless `client` is provided. */
+  token?: string;
+  /** Base URL for the Sprites API. Default: `"https://api.sprites.dev"`. */
+  baseUrl?: string;
+  /** HTTP request timeout in milliseconds. */
+  timeoutMs?: number;
+  /** Injectable Sprites 2 client for deterministic testing without live credentials. */
+  client?: FlySpritesClientLike;
+  signal?: AbortSignal;
+}
+
+export interface PrepareFlySpritesImageResult {
+  goldenName: string;
+  checkpointId: string;
+  created: boolean;
+  pruned: string[];
+}
+
+/** Deterministic golden Sprite name `<namePrefix>g-<12-hex>` for an OCI image reference. */
 export function goldenSpriteName(image: string, namePrefix = ""): string {
   const hash = createHash("sha256").update(image).digest("hex").slice(0, GOLDEN_HASH_LENGTH);
-  const name = `${namePrefix}image-${hash}`;
+  const name = `${namePrefix}${GOLDEN_SEGMENT}${hash}`;
   assertValidSpriteName(name);
   return name;
+}
+
+/**
+ * Ensures a golden Sprite `<namePrefix>g-<hash>` exists for `image` with baked `cpu`/`memoryMiB`,
+ * passes `smokeCommand`, and has a checkpoint. Half-made goldens (missing checkpoint, `error`
+ * status, or mismatched resources) are deleted and recreated. Keeps the newest `keepGoldens`
+ * (default 2) goldens in `<namePrefix>g-` and deletes older ones.
+ *
+ * Requires an unrestricted token allowed to choose `image_url` and resource parameters.
+ */
+export async function prepareImage(
+  options: PrepareFlySpritesImageOptions,
+): Promise<PrepareFlySpritesImageResult> {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  if (!options.image.trim()) {
+    throw new Error("prepareImage requires a non-empty OCI image reference");
+  }
+  if (!(options.cpu > 0) || !(options.memoryMiB > 0)) {
+    throw new Error("prepareImage requires positive cpu and memoryMiB");
+  }
+
+  const client = resolveClient(options);
+  const namePrefix = options.namePrefix ?? "";
+  const keepGoldens = Math.max(1, options.keepGoldens ?? DEFAULT_KEEP_GOLDENS);
+  const smokeCommand = options.smokeCommand ?? "true";
+  const smokeTimeoutSeconds = options.smokeTimeoutSeconds ?? DEFAULT_SMOKE_TIMEOUT_SECONDS;
+  const goldenName = goldenSpriteName(options.image, namePrefix);
+  const ramGiB = options.memoryMiB / 1024;
+
+  const existing = await client.getSprite(goldenName, signal).catch((error: unknown) => {
+    if (isNotFoundError(error)) return undefined;
+    throw error;
+  });
+
+  if (existing) {
+    const healthy =
+      !isEndedStatus(existing.status) &&
+      existing.status !== "error" &&
+      resourcesMatch(existing.config, options.cpu, options.memoryMiB);
+    if (healthy) {
+      const checkpoints = await client.listCheckpoints(goldenName, signal).catch(() => []);
+      const latest = latestCheckpoint(checkpoints);
+      if (latest) {
+        const pruned = await pruneOldGoldens(client, namePrefix, goldenName, keepGoldens, signal);
+        return { goldenName, checkpointId: latest.id, created: false, pruned };
+      }
+    }
+
+    // Half-made, errored, or mismatched golden: delete it and wait until gone before recreating.
+    if (!isEndedStatus(existing.status)) {
+      await client.deleteSprite(goldenName, signal).catch((error: unknown) => {
+        if (!isNotFoundError(error)) throw error;
+      });
+    }
+    await waitUntilSpriteDeleted(client, goldenName, signal);
+  }
+
+  await client.createSprite(
+    goldenName,
+    {
+      imageUrl: options.image,
+      cpus: options.cpu,
+      ramGiB,
+      ...(options.labels && Object.keys(options.labels).length > 0
+        ? { labels: encodeLabels(options.labels) }
+        : {}),
+    },
+    signal,
+  );
+
+  let checkpoint: FlyCheckpointInfo;
+  try {
+    const smokeSignal = combineSignals(signal, timerMs(smokeTimeoutSeconds));
+    const smoke = await runHelperExec(client, goldenName, smokeCommand, [], smokeSignal);
+    if (smoke.code !== 0) {
+      throw new Error(
+        `Smoke command failed on golden Sprite "${goldenName}" (exit ${smoke.code}): ${smoke.stderr.trim() || smoke.stdout.trim()}`,
+      );
+    }
+    checkpoint = await client.createCheckpoint(goldenName, signal);
+  } catch (error) {
+    await client.deleteSprite(goldenName).catch(() => {});
+    throw error;
+  }
+
+  const pruned = await pruneOldGoldens(client, namePrefix, goldenName, keepGoldens, signal);
+  return { goldenName, checkpointId: checkpoint.id, created: true, pruned };
+}
+
+interface CachedGolden {
+  checkpointId: string;
+  config?: FlySpriteConfig;
 }
 
 /**
@@ -146,51 +311,86 @@ export function goldenSpriteName(image: string, namePrefix = ""): string {
  *
  * Control-plane calls and `writeFile` go over HTTP with `Sprites-Api-Version: 2026-12-01`; command
  * execution (plus `readFile`, `listDirectory` and directory setup) runs over `@fly/sprites`
- * WebSocket exec. Each `create()` forks the golden checkpoint prepared by `prepareImage()` into a
- * fresh Sprite with a random suffix, and `destroy()` permanently deletes it.
+ * WebSocket exec. Each `create()` forks the golden checkpoint prepared by `prepareImage()` into
+ * `<namePrefix>s-<name>-<rand>`, and `destroy()` permanently deletes it. `list()` returns live and
+ * `error`-status Sprites in `<namePrefix>s-` (skipping `deleting`, goldens, and reserved volume
+ * Sprites).
  */
 export function createFlySpritesSandboxBackend(
   options: FlySpritesSandboxBackendOptions,
 ): FlySpritesSandboxBackend {
   const client = resolveClient(options);
   const namePrefix = options.namePrefix ?? "";
+  const sandboxPrefix = `${namePrefix}${SANDBOX_SEGMENT}`;
   const live = new Map<string, Sandbox>();
+  const goldenCache = new Map<string, CachedGolden>();
 
-  return {
-    async prepareImage(image, labels, signal) {
-      signal?.throwIfAborted();
-      if (!image.trim()) {
-        throw new Error("prepareImage requires a non-empty OCI image reference");
-      }
-      const goldenName = goldenSpriteName(image, namePrefix);
-      const existing = await client.getSprite(goldenName, signal).catch((error: unknown) => {
-        if (isNotFoundError(error)) return undefined;
+  async function fetchGolden(goldenName: string, signal?: AbortSignal): Promise<CachedGolden> {
+    const [sprite, checkpoints] = await Promise.all([
+      client.getSprite(goldenName, signal),
+      client.listCheckpoints(goldenName, signal),
+    ]);
+    if (isEndedStatus(sprite.status) || sprite.status === "error") {
+      throw new Error(
+        `Golden Sprite "${goldenName}" is in status "${sprite.status}"; run prepareImage() first`,
+      );
+    }
+    const latest = latestCheckpoint(checkpoints);
+    if (!latest) {
+      throw new Error(`Golden Sprite "${goldenName}" has no checkpoints; run prepareImage() first`);
+    }
+    const entry: CachedGolden = { checkpointId: latest.id, config: sprite.config };
+    goldenCache.set(goldenName, entry);
+    return entry;
+  }
+
+  async function resolveGolden(
+    image: string,
+    cpu: number,
+    memoryMiB: number,
+    signal?: AbortSignal,
+  ): Promise<{ goldenName: string; checkpointId: string }> {
+    const goldenName = goldenSpriteName(image, namePrefix);
+    let cached = goldenCache.get(goldenName);
+    if (!cached) {
+      cached = await fetchGolden(goldenName, signal).catch((error: unknown) => {
+        if (isNotFoundError(error)) {
+          throw new Error(
+            `Golden Sprite "${goldenName}" for image "${image}" does not exist; run prepareImage() first`,
+          );
+        }
         throw error;
       });
+    }
+    assertResourcesMatch(goldenName, cached.config, cpu, memoryMiB);
+    return { goldenName, checkpointId: cached.checkpointId };
+  }
 
-      if (existing) {
-        if (isEndedStatus(existing.status)) {
-          throw new Error(`Golden Sprite "${goldenName}" is currently ${existing.status}`);
-        }
-        const checkpoints = await client.listCheckpoints(goldenName, signal);
-        if (checkpoints.length > 0) return;
-        await client.createCheckpoint(goldenName, signal);
-        return;
-      }
-
-      await client.createSprite(
-        goldenName,
-        {
-          imageUrl: image,
-          labels: encodeLabels(labels),
-        },
-        signal,
-      );
+  return {
+    async checkImage(image, opts = {}) {
+      opts.signal?.throwIfAborted();
+      const goldenName = goldenSpriteName(image, namePrefix);
       try {
-        await client.createCheckpoint(goldenName, signal);
+        const entry = await fetchGolden(goldenName, opts.signal);
+        if (
+          opts.cpu !== undefined &&
+          opts.memoryMiB !== undefined &&
+          !resourcesMatch(entry.config, opts.cpu, opts.memoryMiB)
+        ) {
+          return {
+            ready: false,
+            goldenName,
+            checkpointId: entry.checkpointId,
+            reason: resourceMismatchMessage(goldenName, entry.config, opts.cpu, opts.memoryMiB),
+          };
+        }
+        return { ready: true, goldenName, checkpointId: entry.checkpointId };
       } catch (error) {
-        await client.deleteSprite(goldenName).catch(() => {});
-        throw error;
+        return {
+          ready: false,
+          goldenName,
+          reason: error instanceof Error ? error.message : String(error),
+        };
       }
     },
 
@@ -202,33 +402,34 @@ export function createFlySpritesSandboxBackend(
         );
       }
 
-      const goldenName = goldenSpriteName(spec.image, namePrefix);
-      const checkpoints = await client
-        .listCheckpoints(goldenName, signal)
-        .catch((error: unknown) => {
-          if (isNotFoundError(error)) {
-            throw new Error(
-              `Golden Sprite "${goldenName}" for image "${spec.image}" does not exist; call prepareImage() first`,
-            );
-          }
-          throw error;
-        });
-
-      const checkpoint = latestCheckpoint(checkpoints);
-      if (!checkpoint) {
-        throw new Error(
-          `Golden Sprite "${goldenName}" for image "${spec.image}" has no checkpoints; call prepareImage() first`,
-        );
-      }
-
-      const spriteName = buildSpriteName(namePrefix, spec.name);
+      let golden = await resolveGolden(spec.image, spec.cpu, spec.memoryMiB, signal);
+      const spriteName = buildSpriteName(sandboxPrefix, spec.name);
       const workdir = posix.resolve("/", spec.workdir ?? "/");
       const mounts = spec.mounts.map((mount) => ({
         ...mount,
         path: posix.resolve("/", mount.path),
       }));
 
-      const sprite = await client.forkSprite(goldenName, checkpoint.id, spriteName, signal);
+      let sprite: FlySpriteInfo;
+      try {
+        sprite = await client.forkSprite(
+          golden.goldenName,
+          golden.checkpointId,
+          spriteName,
+          signal,
+        );
+      } catch (error) {
+        if (!isNotFoundError(error)) throw error;
+        // Cached checkpoint or golden may have been rotated; refresh once and retry.
+        goldenCache.delete(golden.goldenName);
+        golden = await resolveGolden(spec.image, spec.cpu, spec.memoryMiB, signal);
+        sprite = await client.forkSprite(
+          golden.goldenName,
+          golden.checkpointId,
+          spriteName,
+          signal,
+        );
+      }
 
       try {
         signal?.throwIfAborted();
@@ -280,21 +481,19 @@ export function createFlySpritesSandboxBackend(
       return sandbox;
     },
 
-    async *list(labels, signal) {
+    async *list(signal) {
       signal?.throwIfAborted();
-      const sprites = await client.listSprites(namePrefix || undefined, signal);
+      const sprites = await client.listSprites(sandboxPrefix, signal);
       for (const sprite of sprites) {
         signal?.throwIfAborted();
+        if (!sprite.name.startsWith(sandboxPrefix)) continue;
         if (isEndedStatus(sprite.status)) continue;
-        if (isGoldenSpriteName(sprite.name, namePrefix)) continue;
-        const parsedLabels = decodeLabels(sprite.labels);
-        if (!Object.entries(labels).every(([k, v]) => parsedLabels[k] === v)) continue;
 
         const existing = live.get(sprite.name);
         if (existing) {
           yield existing satisfies SandboxRef;
         } else {
-          yield createSpriteRef(client, sprite.name, parsedLabels);
+          yield createSpriteRef(client, sprite.name);
         }
       }
     },
@@ -334,7 +533,6 @@ function createFlySandbox(
 
   return {
     id: sprite.name,
-    labels: decodeLabels(sprite.labels),
     async exitCode() {
       if (exitCode !== null) return exitCode;
       return querySpriteExitCode(client, sprite.name);
@@ -480,15 +678,10 @@ function createFlySandbox(
   };
 }
 
-function createSpriteRef(
-  client: FlySpritesClientLike,
-  name: string,
-  labels: Record<string, string>,
-): SandboxRef {
+function createSpriteRef(client: FlySpritesClientLike, name: string): SandboxRef {
   let ending: Promise<void> | undefined;
   return {
     id: name,
-    labels,
     async exitCode() {
       return querySpriteExitCode(client, name);
     },
@@ -501,6 +694,91 @@ function createSpriteRef(
       if (wait) await untilEnded(ending, signal);
     },
   };
+}
+
+async function pruneOldGoldens(
+  client: FlySpritesClientLike,
+  namePrefix: string,
+  currentGoldenName: string,
+  keepGoldens: number,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  const goldenPrefix = `${namePrefix}${GOLDEN_SEGMENT}`;
+  const all = await client.listSprites(goldenPrefix, signal);
+  const others = all
+    .filter(
+      (sprite) =>
+        isGoldenSpriteName(sprite.name, namePrefix) &&
+        sprite.name !== currentGoldenName &&
+        !isEndedStatus(sprite.status),
+    )
+    .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+
+  const toDelete = others.slice(Math.max(0, keepGoldens - 1));
+  const pruned: string[] = [];
+  for (const old of toDelete) {
+    signal?.throwIfAborted();
+    await client.deleteSprite(old.name, signal).catch((error: unknown) => {
+      if (!isNotFoundError(error)) throw error;
+    });
+    pruned.push(old.name);
+  }
+  return pruned;
+}
+
+async function waitUntilSpriteDeleted(
+  client: FlySpritesClientLike,
+  name: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const deadline = Date.now() + DELETE_WAIT_TIMEOUT_MS;
+  for (;;) {
+    signal?.throwIfAborted();
+    const sprite = await client.getSprite(name, signal).catch((error: unknown) => {
+      if (isNotFoundError(error)) return undefined;
+      throw error;
+    });
+    if (!sprite) return;
+    if (Date.now() > deadline) {
+      throw new Error(`Timed out waiting for golden Sprite "${name}" to finish deleting`);
+    }
+    await sleep(DELETE_POLL_MS, signal);
+  }
+}
+
+function resourcesMatch(
+  config: FlySpriteConfig | undefined,
+  cpu: number,
+  memoryMiB: number,
+): boolean {
+  if (!config) return true;
+  if (config.cpus !== undefined && config.cpus !== cpu) return false;
+  if (config.ramGiB !== undefined && Math.abs(config.ramGiB - memoryMiB / 1024) > 0.01) {
+    return false;
+  }
+  return true;
+}
+
+function resourceMismatchMessage(
+  goldenName: string,
+  config: FlySpriteConfig | undefined,
+  cpu: number,
+  memoryMiB: number,
+): string {
+  const actualCpu = config?.cpus ?? "unknown";
+  const actualMiB = config?.ramGiB !== undefined ? Math.round(config.ramGiB * 1024) : "unknown";
+  return `Golden Sprite "${goldenName}" has cpu=${actualCpu}, memoryMiB=${actualMiB} but spec requested cpu=${cpu}, memoryMiB=${memoryMiB}; re-run prepareImage() with matching resources`;
+}
+
+function assertResourcesMatch(
+  goldenName: string,
+  config: FlySpriteConfig | undefined,
+  cpu: number,
+  memoryMiB: number,
+): void {
+  if (!resourcesMatch(config, cpu, memoryMiB)) {
+    throw new Error(resourceMismatchMessage(goldenName, config, cpu, memoryMiB));
+  }
 }
 
 async function runHelperExec(
@@ -614,17 +892,6 @@ function encodeLabels(labels: Record<string, string>): string[] {
   return Object.entries(labels).map(([key, value]) => `${key}:${value}`);
 }
 
-function decodeLabels(raw: readonly string[] | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!raw) return out;
-  for (const entry of raw) {
-    const sep = entry.indexOf(":");
-    if (sep <= 0) continue;
-    out[entry.slice(0, sep)] = entry.slice(sep + 1);
-  }
-  return out;
-}
-
 function sanitizeSpriteSegment(name: string): string {
   const cleaned = name
     .toLowerCase()
@@ -634,16 +901,16 @@ function sanitizeSpriteSegment(name: string): string {
   return cleaned || "sandbox";
 }
 
-function buildSpriteName(namePrefix: string, specName: string): string {
+function buildSpriteName(sandboxPrefix: string, specName: string): string {
   const suffix = randomBytes(RANDOM_SUFFIX_BYTES).toString("hex");
-  const maxBaseLen = MAX_SPRITE_NAME_BYTES - namePrefix.length - 1 - suffix.length;
+  const maxBaseLen = MAX_SPRITE_NAME_BYTES - sandboxPrefix.length - 1 - suffix.length;
   if (maxBaseLen < 1) {
     throw new Error(
-      `namePrefix "${namePrefix}" is too long for Sprites' ${MAX_SPRITE_NAME_BYTES}-byte name limit`,
+      `namePrefix "${sandboxPrefix}" is too long for Sprites' ${MAX_SPRITE_NAME_BYTES}-byte name limit`,
     );
   }
   const base = sanitizeSpriteSegment(specName).slice(0, maxBaseLen).replace(/-+$/, "") || "s";
-  const full = `${namePrefix}${base}-${suffix}`;
+  const full = `${sandboxPrefix}${base}-${suffix}`;
   assertValidSpriteName(full);
   return full;
 }
@@ -661,10 +928,9 @@ function assertValidSpriteName(name: string): void {
 }
 
 function isGoldenSpriteName(name: string, namePrefix: string): boolean {
-  if (!name.startsWith(namePrefix)) return false;
-  const rest = name.slice(namePrefix.length);
-  if (!rest.startsWith("image-")) return false;
-  const hash = rest.slice("image-".length);
+  const goldenPrefix = `${namePrefix}${GOLDEN_SEGMENT}`;
+  if (!name.startsWith(goldenPrefix)) return false;
+  const hash = name.slice(goldenPrefix.length);
   return hash.length === GOLDEN_HASH_LENGTH && /^[0-9a-f]+$/.test(hash);
 }
 
@@ -691,10 +957,16 @@ function isNotFoundError(error: unknown): boolean {
   return e.statusCode === 404 || e.status === 404 || e.code === "not_found" || e.code === "ENOENT";
 }
 
-function resolveClient(options: FlySpritesSandboxBackendOptions): FlySpritesClientLike {
+function resolveClient(options: {
+  client?: FlySpritesClientLike;
+  token?: string;
+  baseUrl?: string;
+  timeoutMs?: number;
+  controlMode?: boolean;
+}): FlySpritesClientLike {
   if (options.client) return options.client;
   if (!options.token) {
-    throw new Error("createFlySpritesSandboxBackend requires either `token` or `client`");
+    throw new Error("Fly Sprites requires either `token` or `client`");
   }
   return createHttpFlySpritesClient({
     token: options.token,
@@ -888,14 +1160,31 @@ interface RawSpriteResponse {
   id?: string;
   status?: string;
   labels?: string[];
+  created_at?: string;
+  created_at_ms?: number;
+  config?: {
+    image_url?: string;
+    max_cpus?: number;
+    max_ram_gb?: number;
+  };
 }
 
 function toSpriteInfo(raw: RawSpriteResponse): FlySpriteInfo {
+  const createdAtMs =
+    raw.created_at_ms ?? (raw.created_at ? Date.parse(raw.created_at) : undefined);
   return {
     name: raw.name,
     id: raw.id,
     status: raw.status,
     labels: raw.labels ?? [],
+    createdAtMs: Number.isNaN(createdAtMs) ? undefined : createdAtMs,
+    ...(raw.config && {
+      config: {
+        imageUrl: raw.config.image_url,
+        cpus: raw.config.max_cpus,
+        ramGiB: raw.config.max_ram_gb,
+      },
+    }),
   };
 }
 
@@ -908,6 +1197,21 @@ function combineSignals(
   if (timeoutMs !== undefined && timeoutMs > 0) signals.push(AbortSignal.timeout(timeoutMs));
   if (signals.length === 0) return undefined;
   return signals.length === 1 ? signals[0] : AbortSignal.any(signals);
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    signal?.throwIfAborted();
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 async function parseHttpError(response: Response): Promise<FlySpritesApiError> {

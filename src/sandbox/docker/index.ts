@@ -21,6 +21,11 @@ export interface DockerSandboxBackendOptions {
    * daemon do not collide. Default: `"meridian.sandbox."`.
    */
   labelNamespace?: string;
+  /**
+   * Deployment scope written as labels on every created container and used to filter `list()`.
+   * For example, `{ app: "meridian-flow", env: "staging" }`.
+   */
+  scope?: Record<string, string>;
 }
 
 /** How long a killed command's process group has after SIGTERM before SIGKILL. */
@@ -47,7 +52,8 @@ export function createDockerSandboxBackend(
   const rawNs = options.labelNamespace ?? "meridian.sandbox.";
   const ns = rawNs.endsWith(".") ? rawNs : `${rawNs}.`;
   const managedLabel = `${ns}managed`;
-  const labelPrefix = `${ns}label.`;
+  const scopePrefix = `${ns}scope.`;
+  const scope = Object.entries(options.scope ?? {});
   const live = new Map<string, Sandbox>();
 
   return {
@@ -68,7 +74,8 @@ export function createDockerSandboxBackend(
         workdir,
         mounts,
         managedLabel,
-        labelPrefix,
+        scopePrefix,
+        scope,
         signal,
       );
 
@@ -90,51 +97,25 @@ export function createDockerSandboxBackend(
       return sandbox;
     },
 
-    async *list(labels, signal) {
+    async *list(signal) {
       signal?.throwIfAborted();
-      const ps = await runDockerChecked(
-        docker,
-        ["ps", "--no-trunc", "-q", "--filter", `label=${managedLabel}=1`],
-        { signal },
-      );
+      const args = ["ps", "--no-trunc", "-q", "--filter", `label=${managedLabel}=1`];
+      for (const [key, value] of scope) {
+        args.push("--filter", `label=${scopePrefix}${key}=${value}`);
+      }
+      const ps = await runDockerChecked(docker, args, { signal });
       const ids = ps.stdout
         .toString("utf8")
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
-      if (ids.length === 0) return;
-
-      const inspected = await runDockerChecked(
-        docker,
-        ["inspect", "--format", "{{json .}}", ...ids],
-        { signal },
-      );
-      const lines = inspected.stdout
-        .toString("utf8")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-
-      for (const line of lines) {
+      for (const id of ids) {
         signal?.throwIfAborted();
-        const info = JSON.parse(line) as {
-          Id: string;
-          Config?: { Labels?: Record<string, string> | null };
-        };
-        const rawLabels = info.Config?.Labels ?? {};
-        const parsedLabels: Record<string, string> = {};
-        for (const [k, v] of Object.entries(rawLabels)) {
-          if (k.startsWith(labelPrefix)) {
-            parsedLabels[k.slice(labelPrefix.length)] = v;
-          }
-        }
-        if (!Object.entries(labels).every(([k, v]) => parsedLabels[k] === v)) continue;
-
-        const existing = live.get(info.Id);
+        const existing = live.get(id);
         if (existing) {
           yield existing satisfies SandboxRef;
         } else {
-          yield createContainerRef(docker, info.Id, parsedLabels);
+          yield createContainerRef(docker, id);
         }
       }
     },
@@ -148,12 +129,13 @@ async function startContainer(
   workdir: string,
   mounts: SandboxMount[],
   managedLabel: string,
-  labelPrefix: string,
+  scopePrefix: string,
+  scope: readonly [string, string][],
   signal: AbortSignal | undefined,
 ): Promise<string> {
   const args = ["run", "-d", "--init", "--name", containerName, "--label", `${managedLabel}=1`];
-  for (const [key, value] of Object.entries(spec.labels)) {
-    args.push("--label", `${labelPrefix}${key}=${value}`);
+  for (const [key, value] of scope) {
+    args.push("--label", `${scopePrefix}${key}=${value}`);
   }
   if (spec.memoryMiB > 0) {
     args.push("--memory", `${Math.round(spec.memoryMiB)}m`);
@@ -209,7 +191,6 @@ function createDockerSandbox(
 
   return {
     id,
-    labels: { ...spec.labels },
     async exitCode() {
       if (exitCode !== null) return exitCode;
       return queryContainerExitCode(docker, id);
@@ -392,15 +373,10 @@ function createDockerSandbox(
   };
 }
 
-function createContainerRef(
-  docker: string,
-  id: string,
-  labels: Record<string, string>,
-): SandboxRef {
+function createContainerRef(docker: string, id: string): SandboxRef {
   let ending: Promise<void> | undefined;
   return {
     id,
-    labels,
     async exitCode() {
       return queryContainerExitCode(docker, id);
     },

@@ -79,7 +79,6 @@ export function describeSandboxBackend(
   options: SandboxConformanceOptions = {},
 ): void {
   describe(`SandboxBackend conformance: ${name}`, () => {
-    const runLabel = crypto.randomUUID();
     const made: Sandbox[] = [];
     const sandbox = async (overrides: Partial<SandboxSpec> = {}, backend = create()) => {
       const spec: SandboxSpec = {
@@ -95,7 +94,6 @@ export function describeSandboxBackend(
         workdir: "/work",
         ...options.spec,
         ...overrides,
-        labels: { conformance: runLabel, ...overrides.labels },
       };
       const created = await backend.create(spec);
       made.push(created);
@@ -284,19 +282,21 @@ export function describeSandboxBackend(
     });
 
     describe("lifecycle", () => {
-      const ids = async (backend: SandboxBackend, labels: Record<string, string>) => {
+      const ids = async (backend: SandboxBackend) => {
         const found: string[] = [];
-        for await (const ref of backend.list(labels)) found.push(ref.id);
+        for await (const ref of backend.list()) found.push(ref.id);
         return found;
       };
 
-      check("list", "lists by every given label, and everything for {}", async () => {
+      check("list", "lists live sandboxes in the backend's scope", async () => {
         const backend = create();
-        const a = await sandbox({ labels: { which: "a" } }, backend);
-        const b = await sandbox({ labels: { which: "b" } }, backend);
-        expect(a.labels).toEqual({ conformance: runLabel, which: "a" });
-        expect(await ids(backend, { conformance: runLabel, which: "a" })).toEqual([a.id]);
-        expect(await ids(backend, {})).toEqual(expect.arrayContaining([a.id, b.id]));
+        const a = await sandbox({ name: "list-a" }, backend);
+        const b = await sandbox({ name: "list-b" }, backend);
+        expect(await ids(backend)).toEqual(expect.arrayContaining([a.id, b.id]));
+        await a.destroy();
+        const after = await ids(backend);
+        expect(after).not.toContain(a.id);
+        expect(after).toContain(b.id);
       });
 
       check("destroy", "destroy() returns once ended, and ends what was running", async () => {
@@ -318,7 +318,7 @@ export function describeSandboxBackend(
         await box.destroy();
         expect(await box.exitCode()).toEqual(expect.any(Number));
         expect((await rest.catch(() => [])).filter((c) => c.type !== "exit")).toEqual([]);
-        expect(await ids(backend, {})).not.toContain(box.id);
+        expect(await ids(backend)).not.toContain(box.id);
         await expect(collect(box.exec({ command: "echo x", timeoutSeconds: 5 }))).rejects.toThrow(
           SandboxEndedError,
         );
@@ -345,14 +345,14 @@ export function describeSandboxBackend(
 
       check("forgotten", "exitCode() of a sandbox the backend forgot is a number", async () => {
         const backend = create();
-        const box = await sandbox({ labels: { which: "forgotten" } }, backend);
+        const box = await sandbox({ name: "forgotten" }, backend);
         const refs = [];
-        for await (const ref of backend.list({})) {
+        for await (const ref of backend.list()) {
           if (ref.id === box.id) refs.push(ref);
         }
         expect(refs.map((ref) => ref.id)).toEqual([box.id]);
         await box.destroy();
-        expect(await ids(backend, {})).not.toContain(box.id);
+        expect(await ids(backend)).not.toContain(box.id);
         expect(await refs[0]?.exitCode()).toEqual(expect.any(Number));
       });
 

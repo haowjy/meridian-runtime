@@ -349,7 +349,6 @@ esac
     writeFileSync(join(out, "frames"), ndjson(lines));
     const sandbox = await backend.create({
       name: "claude",
-      labels: {},
       image: "local",
       cpu: 1,
       memoryMiB: 512,

@@ -19,8 +19,9 @@ const dockerReady = isDockerReady();
 
 describe.skipIf(!dockerReady)("docker sandbox backend", () => {
   const labelNamespace = `meridian.test.${randomUUID().slice(0, 8)}`;
+  const scope = { app: "meridian-test", env: "ci" };
 
-  describeSandboxBackend("docker", () => createDockerSandboxBackend({ labelNamespace }), {
+  describeSandboxBackend("docker", () => createDockerSandboxBackend({ labelNamespace, scope }), {
     spec: { image: TEST_IMAGE },
     async removeExternally(box) {
       execFileSync("docker", ["rm", "-f", box.id], { stdio: "ignore" });

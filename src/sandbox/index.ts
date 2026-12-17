@@ -16,7 +16,6 @@ export interface SandboxMount {
 export interface SandboxSpec {
   /** The backend adds a random suffix, so a leftover never blocks a new one. */
   name: string;
-  labels: Record<string, string>;
   /** An OCI image reference (for example, `ghcr.io/org/image:tag` or digest). */
   image: string;
   cpu: number;
@@ -46,7 +45,6 @@ export type ExecChunk =
 /** What a listing returns. */
 export interface SandboxRef {
   id: string;
-  labels: Record<string, string>;
   /**
    * Null while it runs or when status cannot be read. A number only once the provider reports it
    * ended or no longer exists; never throws.
@@ -88,8 +86,8 @@ export interface Sandbox extends SandboxRef {
 export interface SandboxBackend {
   /** Rejects with the provider's error, or with the abort; the package does not classify it. */
   create(spec: SandboxSpec, signal?: AbortSignal): Promise<Sandbox>;
-  /** Live sandboxes carrying every given label; `{}` lists every sandbox of the backend. */
-  list(labels: Record<string, string>, signal?: AbortSignal): AsyncIterable<SandboxRef>;
+  /** Live sandboxes in this backend's deployment scope. */
+  list(signal?: AbortSignal): AsyncIterable<SandboxRef>;
 }
 
 /**
