@@ -87,14 +87,20 @@ protocol behind the `FlySpritesClientLike` seam, so tests run with no network or
   `<namePrefix>s-<name>-<8-hex>`, goldens `<namePrefix>g-<12-hex>`, and `<namePrefix>v-` is
   reserved for kept volume Sprites. `list()` asks for `<namePrefix>s-` only, so the reaper never
   sees a golden. It skips `deleting` and returns `error` Sprites so the reaper destroys them.
-- **Pruning keeps the newest goldens by creation time,** not the one deployed: a prepare whose
-  deploy never happened still counts as one of the `keepGoldens`.
+- **Pruning and concurrency limits:** `prepareImage` never prunes; `pruneGoldens` runs
+  separately (after a deploy succeeds) and deletes every golden in `namePrefix` not listed in
+  `keep` (by name or `{ image, cpu, memoryMiB }`), so a failed deploy cannot cost a running server
+  its golden. Two `prepareImage` calls for the same golden at once conflict (409), so callers
+  serialize them; forks from one Sprite are limited to 30 a minute.
 - **Network:** `internet` sets no policy. With no rules a Sprite reaches the internet and can
   suspend; adding the first rule cold-restarts it, and an idle one with rules may warm-stop
   instead. `none` and `hosts` map to domain rules. `ipv4` is refused: Sprites 2 address rules
   need a protocol and a port, so "any protocol to one address" has no mapping.
 - **Ended vs failed:** a 404 or `deleting` means ended: `exitCode()` returns `137`, and an exec
-  whose WebSocket failed before opening, or a file call, throws `SandboxEndedError`. A
+  whose WebSocket failed before opening, or a file call, throws `SandboxEndedError`. Exec's
+  WebSocket connection has a 15 s time limit (throwing `SandboxEndedError` only if the Sprite is
+  gone, otherwise a plain error) so `readFile`, `listDirectory` and `create`'s directory setup
+  cannot hang indefinitely. A
   `fs/write` to a Sprite being deleted answers 500, so a failed write checks the Sprite's status.
   An exec whose connection closes without an exit (the SDK reports `-1`) throws a plain error,
   since the command may have run. `@fly/sprites` emits `'error'` several times on a failed

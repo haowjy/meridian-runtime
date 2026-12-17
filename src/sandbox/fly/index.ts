@@ -32,10 +32,10 @@ export {
 
 const MAX_SPRITE_NAME_BYTES = 64;
 const GOLDEN_HASH_LENGTH = 12;
-const DEFAULT_KEEP_GOLDENS = 2;
 const DEFAULT_SMOKE_TIMEOUT_SECONDS = 60;
 const DELETE_WAIT_TIMEOUT_MS = 30_000;
 const DELETE_POLL_MS = 500;
+const EXEC_CONNECT_TIMEOUT_MS = 15_000;
 
 /**
  * The checkpoint every golden is forked from. `prepareImage` creates it only after the smoke
@@ -100,8 +100,6 @@ export interface PrepareFlySpritesImageOptions extends FlyGoldenKey {
   smokeCommand?: string;
   /** Timeout for `smokeCommand` in seconds. Default: `60`. */
   smokeTimeoutSeconds?: number;
-  /** Number of newest goldens to keep in `<namePrefix>g-`, this one included. Default: `2`. */
-  keepGoldens?: number;
   /** Unrestricted Fly Sprites API token. Required unless `client` is provided. */
   token?: string;
   /** Base URL for the Sprites API. Default: `"https://api.sprites.dev"`. */
@@ -116,6 +114,25 @@ export interface PrepareFlySpritesImageOptions extends FlyGoldenKey {
 export interface PrepareFlySpritesImageResult {
   goldenName: string;
   created: boolean;
+}
+
+export interface PruneFlySpritesGoldensOptions {
+  /** Deployment scope prefix matching `createFlySpritesSandboxBackend({ namePrefix })`. */
+  namePrefix?: string;
+  /** Golden names or `{ image, cpu, memoryMiB }` specs to keep; every other golden in the prefix is deleted. */
+  keep: readonly (string | FlyGoldenKey)[];
+  /** Unrestricted Fly Sprites API token. Required unless `client` is provided. */
+  token?: string;
+  /** Base URL for the Sprites API. Default: `"https://api.sprites.dev"`. */
+  baseUrl?: string;
+  /** HTTP request timeout in milliseconds. */
+  timeoutMs?: number;
+  /** Injectable Sprites 2 client for deterministic testing without live credentials. */
+  client?: FlySpritesClientLike;
+  signal?: AbortSignal;
+}
+
+export interface PruneFlySpritesGoldensResult {
   pruned: string[];
 }
 
@@ -133,10 +150,10 @@ export function goldenSpriteName(key: FlyGoldenKey, namePrefix = ""): string {
 /**
  * Ensures the golden `<namePrefix>g-<hash>` for `image`, `cpu` and `memoryMiB` exists, passed
  * `smokeCommand` and has its checkpoint. A golden without the checkpoint (a prepare that died
- * part-way) or in `error` is deleted and made again. Then deletes all but the newest `keepGoldens`
- * goldens in `<namePrefix>g-`.
+ * part-way) or in `error` is deleted and made again.
  *
  * Requires an unrestricted token: only such a token may choose `image_url` and resources.
+ * Two concurrent prepares for the same golden conflict (409); callers should serialize them.
  */
 export async function prepareImage(
   options: PrepareFlySpritesImageOptions,
@@ -152,9 +169,7 @@ export async function prepareImage(
 
   const client = resolveClient(options);
   const namePrefix = checkNamePrefix(options.namePrefix ?? "");
-  const keepGoldens = Math.max(1, options.keepGoldens ?? DEFAULT_KEEP_GOLDENS);
   const goldenName = goldenSpriteName(options, namePrefix);
-  const prune = () => pruneOldGoldens(client, namePrefix, goldenName, keepGoldens, signal);
 
   const existing = await client.getSprite(goldenName, signal).catch((error: unknown) => {
     if (isNotFoundError(error)) return undefined;
@@ -163,7 +178,7 @@ export async function prepareImage(
   if (existing) {
     const usable = existing.status !== "error" && existing.status !== "deleting";
     if (usable && (await hasGoldenCheckpoint(client, goldenName, signal))) {
-      return { goldenName, created: false, pruned: await prune() };
+      return { goldenName, created: false };
     }
     if (existing.status !== "deleting") {
       await client.deleteSprite(goldenName, signal).catch((error: unknown) => {
@@ -202,7 +217,48 @@ export async function prepareImage(
     await client.deleteSprite(goldenName).catch(() => {});
     throw error;
   }
-  return { goldenName, created: true, pruned: await prune() };
+  return { goldenName, created: true };
+}
+
+/**
+ * Deletes every golden `<namePrefix>g-<hash>` in `namePrefix` not listed in `keep`. Each entry in
+ * `keep` may be a golden Sprite name or a `{ image, cpu, memoryMiB }` spec.
+ */
+export async function pruneGoldens(
+  options: PruneFlySpritesGoldensOptions,
+): Promise<PruneFlySpritesGoldensResult> {
+  const { signal } = options;
+  signal?.throwIfAborted();
+  const client = resolveClient(options);
+  const namePrefix = checkNamePrefix(options.namePrefix ?? "");
+  const keepNames = new Set(
+    options.keep.map((entry) =>
+      typeof entry === "string" ? entry : goldenSpriteName(entry, namePrefix),
+    ),
+  );
+
+  const goldenPrefix = `${namePrefix}${GOLDEN_SEGMENT}`;
+  const isGolden = (name: string) =>
+    name.length === goldenPrefix.length + GOLDEN_HASH_LENGTH &&
+    /^[0-9a-f]+$/.test(name.slice(goldenPrefix.length));
+
+  const targets = (await client.listSprites(goldenPrefix, signal)).filter(
+    (sprite) =>
+      sprite.name.startsWith(goldenPrefix) &&
+      isGolden(sprite.name) &&
+      sprite.status !== "deleting" &&
+      !keepNames.has(sprite.name),
+  );
+
+  const pruned: string[] = [];
+  for (const old of targets) {
+    signal?.throwIfAborted();
+    await client.deleteSprite(old.name, signal).catch((error: unknown) => {
+      if (!isNotFoundError(error)) throw error;
+    });
+    pruned.push(old.name);
+  }
+  return { pruned };
 }
 
 /**
@@ -461,20 +517,16 @@ function settleCommand(
   cmd: FlySpriteCommandLike,
   stdin: string | Uint8Array | undefined,
   killed: () => boolean,
+  connectTimeoutMs = EXEC_CONNECT_TIMEOUT_MS,
 ): Promise<number> {
   let spawned = false;
   cmd.stdin.on("error", () => {});
-  // The SDK fails on input written before its WebSocket opens ('spawn').
-  cmd.once("spawn", () => {
-    spawned = true;
-    if (stdin !== undefined) cmd.stdin.end(stdin);
-    else cmd.stdin.end();
-  });
   return new Promise<number>((resolve, reject) => {
     let settled = false;
     const fail = (error: unknown) => {
       if (settled) return;
       settled = true;
+      clearTimeout(connectTimer);
       if (spawned || killed()) {
         reject(error);
         return;
@@ -488,6 +540,19 @@ function settleCommand(
         () => reject(error),
       );
     };
+    const connectTimer = setTimeout(() => {
+      if (spawned || settled) return;
+      cmd.stdin.destroy();
+      cmd.close();
+      fail(new Error(`timed out connecting to Sprite "${name}"`));
+    }, connectTimeoutMs);
+    // The SDK fails on input written before its WebSocket opens ('spawn').
+    cmd.once("spawn", () => {
+      spawned = true;
+      clearTimeout(connectTimer);
+      if (stdin !== undefined) cmd.stdin.end(stdin);
+      else cmd.stdin.end();
+    });
     // `@fly/sprites` emits 'error' several times on a failed handshake; keep listening so a later
     // one is not an unhandled 'error' event.
     cmd.on("error", fail);
@@ -498,6 +563,7 @@ function settleCommand(
       }
       if (settled) return;
       settled = true;
+      clearTimeout(connectTimer);
       resolve(code);
     }, fail);
   });
@@ -548,38 +614,6 @@ async function hasGoldenCheckpoint(
     if (isNotFoundError(error)) return false;
     throw error;
   }
-}
-
-async function pruneOldGoldens(
-  client: FlySpritesClientLike,
-  namePrefix: string,
-  currentGoldenName: string,
-  keepGoldens: number,
-  signal?: AbortSignal,
-): Promise<string[]> {
-  const goldenPrefix = `${namePrefix}${GOLDEN_SEGMENT}`;
-  const isGolden = (name: string) =>
-    name.length === goldenPrefix.length + GOLDEN_HASH_LENGTH &&
-    /^[0-9a-f]+$/.test(name.slice(goldenPrefix.length));
-  const others = (await client.listSprites(goldenPrefix, signal))
-    .filter(
-      (sprite) =>
-        sprite.name.startsWith(goldenPrefix) &&
-        isGolden(sprite.name) &&
-        sprite.name !== currentGoldenName &&
-        sprite.status !== "deleting",
-    )
-    .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
-
-  const pruned: string[] = [];
-  for (const old of others.slice(keepGoldens - 1)) {
-    signal?.throwIfAborted();
-    await client.deleteSprite(old.name, signal).catch((error: unknown) => {
-      if (!isNotFoundError(error)) throw error;
-    });
-    pruned.push(old.name);
-  }
-  return pruned;
 }
 
 async function waitUntilSpriteDeleted(

@@ -1,8 +1,8 @@
 import { EventEmitter } from "node:events";
 import { posix } from "node:path";
 import { PassThrough } from "node:stream";
-import { beforeAll, describe, expect, it } from "vitest";
-import type { SandboxSpec } from "../index.js";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { SandboxEndedError, type SandboxSpec } from "../index.js";
 import { describeSandboxBackend, type FakeSandbox, fakeShell } from "../testing/index.js";
 import {
   createFlySpritesSandboxBackend,
@@ -13,6 +13,7 @@ import {
   type FlySpritesClientLike,
   goldenSpriteName,
   prepareImage,
+  pruneGoldens,
   toNetworkPolicy,
 } from "./index.js";
 
@@ -380,7 +381,7 @@ describe("fly sprites 2 sandbox backend", () => {
     expect(() => toNetworkPolicy({ kind: "ipv4", address: "10.0.0.1" })).toThrow(/hosts/);
   });
 
-  it("prepares goldens with smoke check, redoes half-made goldens, keys them by resources, and prunes to newest 2", async () => {
+  it("prepares goldens with smoke check, redoes half-made goldens, keys them by resources, and prunes explicitly", async () => {
     const client = new MockSpritesClient();
     const prefix = "flow-staging-";
     const backend = createFlySpritesSandboxBackend({ client, namePrefix: prefix });
@@ -407,14 +408,13 @@ describe("fly sprites 2 sandbox backend", () => {
       labels: { app: "meridian-flow", env: "staging" },
       smokeCommand: "true",
     });
-    expect(prep1).toEqual({ goldenName: g1, created: true, pruned: [] });
+    expect(prep1).toEqual({ goldenName: g1, created: true });
     expect(client.sprites.get(g1)?.labels).toEqual(["app:meridian-flow", "env:staging"]);
 
     // Idempotent second call does nothing.
     expect(await prepareImage({ client, namePrefix: prefix, ...v1 })).toEqual({
       goldenName: g1,
       created: false,
-      pruned: [],
     });
 
     // Other resources are another golden, so neither check nor create finds one for them.
@@ -437,16 +437,120 @@ describe("fly sprites 2 sandbox backend", () => {
     expect(box.id).not.toContain("--");
     expect(client.sprites.get(box.id)?.networkPolicy).toBeUndefined();
 
-    // Preparing v2 and v3 keeps the newest 2 goldens (v2, v3) and prunes v1.
+    // Preparing v2 and v3 never prunes existing goldens.
     const prep2 = await prepareImage({ client, namePrefix: prefix, ...v2 });
-    expect(prep2.pruned).toEqual([]);
     const prep3 = await prepareImage({ client, namePrefix: prefix, ...v3 });
-    expect(prep3.pruned).toEqual([g1]);
-    expect(client.sprites.has(g1)).toBe(false);
+    expect(client.sprites.has(g1)).toBe(true);
     expect(client.sprites.has(prep2.goldenName)).toBe(true);
     expect(client.sprites.has(prep3.goldenName)).toBe(true);
 
+    // Explicit prune keeps goldens named by string or {image, cpu, memoryMiB} and leaves non-goldens/other prefixes alone.
+    await client.createSprite(`${prefix}g-000000000000`, {});
+    const deletingRec = client.sprites.get(`${prefix}g-000000000000`);
+    if (deletingRec) deletingRec.status = "deleting";
+    await client.createSprite("flow-staging-2-g-abcdef123456", {});
+
+    const pruned = await pruneGoldens({
+      client,
+      namePrefix: prefix,
+      keep: [prep3.goldenName, v2],
+    });
+    expect(pruned).toEqual({ pruned: [g1] });
+    expect(client.sprites.has(g1)).toBe(false);
+    expect(client.sprites.has(prep2.goldenName)).toBe(true);
+    expect(client.sprites.has(prep3.goldenName)).toBe(true);
+    expect(client.sprites.has(box.id)).toBe(true);
+    expect(client.sprites.has("flow-staging-2-g-abcdef123456")).toBe(true);
+
     await box.destroy();
+  });
+
+  it("times out exec when the WebSocket never opens, failing with SandboxEndedError only if the Sprite is gone", async () => {
+    const client = new MockSpritesClient();
+    const prefix = "flow-timeout-";
+    const key = { image: TEST_IMAGE, cpu: 1, memoryMiB: 512 };
+    await prepareImage({ client, namePrefix: prefix, ...key });
+
+    const backend = createFlySpritesSandboxBackend({ client, namePrefix: prefix });
+    const box = await backend.create({
+      name: "box",
+      ...key,
+      network: { kind: "internet" },
+      mounts: [],
+    });
+
+    let closedCount = 0;
+    const origSpawn = client.spawn.bind(client);
+    let hangSpawn = true;
+    client.spawn = (...args) => {
+      if (!hangSpawn) return origSpawn(...args);
+      const emitter = new EventEmitter();
+      const cmd: FlySpriteCommandLike = {
+        stdin: new PassThrough(),
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        wait: () => new Promise<number>(() => {}),
+        kill() {},
+        close() {
+          closedCount += 1;
+        },
+        on(event: string, listener: (error: Error) => void) {
+          emitter.on(event, listener);
+          return cmd;
+        },
+        once(event: string, listener: () => void) {
+          emitter.once(event, listener);
+          return cmd;
+        },
+      };
+      return cmd;
+    };
+
+    vi.useFakeTimers();
+    try {
+      // Live Sprite: readFile, listDirectory, exec, and create's directory setup fail with a plain error.
+      const readP = box.readFile("/a.txt", { maxBytes: 100 });
+      const readAssert = expect(readP).rejects.toThrow(/timed out connecting to Sprite/);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await readAssert;
+      await expect(readP).rejects.not.toBeInstanceOf(SandboxEndedError);
+
+      const listP = box.listDirectory("/", { limit: 10 });
+      const listAssert = expect(listP).rejects.toThrow(/timed out connecting to Sprite/);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await listAssert;
+
+      const execP = (async () => {
+        for await (const _chunk of box.exec({ command: "echo hi", timeoutSeconds: 60 })) {
+          // drain
+        }
+      })();
+      const execAssert = expect(execP).rejects.toThrow(/timed out connecting to Sprite/);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await execAssert;
+
+      const createP = backend.create({
+        name: "dir-hang",
+        ...key,
+        workdir: "/workspace",
+        network: { kind: "internet" },
+        mounts: [],
+      });
+      const createAssert = expect(createP).rejects.toThrow(/timed out connecting to Sprite/);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await createAssert;
+      expect(closedCount).toBe(4);
+
+      // Gone Sprite: fails with SandboxEndedError.
+      await client.deleteSprite(box.id);
+      const goneP = box.readFile("/a.txt", { maxBytes: 100 });
+      const goneAssert = expect(goneP).rejects.toBeInstanceOf(SandboxEndedError);
+      await vi.advanceTimersByTimeAsync(15_000);
+      await goneAssert;
+    } finally {
+      hangSpawn = false;
+      vi.useRealTimers();
+    }
   });
 
   it("list() returns only s- sandboxes (including error status), skipping g-, v-, sibling prefixes, and deleting", async () => {
