@@ -18,11 +18,16 @@ allowlist, no rule about commands; `create` rejects with the provider's own erro
   kills the whole group, as does a reader that stops early: `return()` resolves only once the
   command has stopped. `runCommand` in `command.ts` holds these rules for every backend here.
 - **`SandboxEndedError` means nothing ran.** `exec`, `writeFile`, `readFile` and `listDirectory`
-  throw it once `destroy` was called, so the host may use another sandbox. `exec`'s surfaces when
-  the stream is first read, because a remote backend only learns it then.
-- **`exitCode()` never throws.** Null while the sandbox runs; a number once it ended, including
-  for a sandbox the backend has forgotten. `destroy` asks for the end and waits for it;
-  `wait: false` returns once asked, and a signal stops the wait, never the ending.
+  throw it once `destroy` was called or when the provider reports the sandbox no longer exists, so
+  the host may use another sandbox. `exec`'s surfaces when the stream is first read, because a
+  remote backend only learns it then.
+- **`exitCode()` never throws.** Null while the sandbox runs or when status cannot be read (a
+  transient backend error never reports ended); a number only once the provider reports it ended or
+  no longer exists. `destroy` always destroys the sandbox and waits for it; `wait: false` returns
+  once asked, and a signal stops the wait, never the ending.
+- **Disposable everywhere.** Every backend creates a fresh sandbox with a random suffix and
+  destroys it on `destroy`. There are no in-process lifetime timers or persistence flags; the host
+  owns idle and reaping.
 
 ## The local backend
 
@@ -30,8 +35,8 @@ allowlist, no rule about commands; `create` rejects with the provider's own erro
 its user, with its environment and network. It is for development, tests and a runner on the
 user's own machine. Each sandbox is a temporary directory and sandbox paths map inside it, but a
 command sees the host's filesystem, so it reaches its mounts by paths relative to `workdir`. A
-mount is an empty directory (the bucket `prefix` is not read); a `read-only` one refuses
-`writeFile` and is `chmod 555`, which root ignores.
+mount is an empty directory; a `read-only` one refuses `writeFile` and is `chmod 555`, which root
+ignores.
 
 Two things a cold reader would get wrong:
 
@@ -54,25 +59,32 @@ local `docker` CLI. Two constraints shape it:
   timeouts, aborts, early stops and `destroy` signal `-PGID` inside the container and reap
   background children.
 - Labels are namespaced under `labelNamespace` (default `meridian.sandbox.`) with a `managed=1`
-  marker so `list({})` never returns unrelated containers on the host daemon, and `reuseByName`
-  never adopts (and later removes) a container it did not create.
-- Only `network: none` isolates. Docker has no TLS-name or single-address egress filter, so
-  `hosts` and `ipv4` get the default bridge network with full egress.
+  marker so `list({})` never returns unrelated containers on the host daemon.
+- Only `network: none` isolates. `internet`, `hosts` and `ipv4` get the default bridge network with
+  full egress, because Docker has no TLS-name or single-address egress filter.
 
 ## The Fly Sprites backend
 
-`createFlySpritesSandboxBackend` wraps `@fly/sprites` (`SpritesClient`) with an injectable
-`FlySpritesClientLike` seam so tests run with no network or credentials.
+`createFlySpritesSandboxBackend` targets Fly.io Sprites 2 with an injectable `FlySpritesClientLike`
+seam so tests run with no network or credentials.
 
-- `SandboxSpec.image` is not used: Sprites have no image choice, every Sprite runs Fly's own.
-- `SandboxSpec.labels` are encoded as `key=value` entries in Sprite `labels: string[]` (URI-encoded
-  for losslessness). `SandboxSpec.network` maps to Fly's host-enforced network policy
-  (`kind: "none"` denies `*`; `kind: "hosts"` allows each host then denies `*`).
-- On Fly Sprites, `DELETE` permanently destroys the Sprite and its persistent disk, whereas idle
-  Sprites auto-sleep after ~30 s and stop compute billing. `deleteOnDestroy` defaults to `true` for
-  the standard ephemeral `SandboxBackend` contract; hosts using persistent Sprites set
-  `deleteOnDestroy: false` (and optionally `reuseExisting: true`) and call `deletePersistent(name)`
-  only for permanent teardown.
+- **Control plane vs exec:** create, fork, get, paged list, delete, checkpoint, network policy and
+  `fs/write` go over HTTP with `Sprites-Api-Version: 2026-12-01`. Command execution runs over
+  `@fly/sprites` WebSocket exec (no 30 s cap, chunked stdin). Because Sprites 2 does not expose
+  `fs/read`, `fs/list`, `mkdir`, `chmod`, or `stat`, those operations run through exec (`readFile`
+  base64-encodes binary content and checks `maxBytes`).
+- **Golden image + fork:** `prepareImage(image, labels)` ensures a golden Sprite
+  `<namePrefix>image-<12-hex-hash>` exists from `config.image_url` with `key:value` labels and at
+  least one checkpoint (requires a token allowed to choose images). `create` forks the golden's
+  latest checkpoint into `<namePrefix><name>-<8-hex>` (at most 64 bytes, no `--`), inheriting the
+  golden's labels so a prefix-narrowed token can create sandboxes. `list` skips golden Sprites and
+  `deleting` Sprites.
+- **Network:** `{ kind: "internet" }` sets no network policy (Sprites 2 grants open internet with no
+  rules and keeps suspend available; any policy forces a warm stop). `none`, `hosts`, and `ipv4` set
+  host-enforced policy rules.
+- **Not-found and status:** `404` / `not_found` and `deleting` status count as ended (`exitCode()`
+  returns `137`, and `exec` / file operations throw `SandboxEndedError`). Any other status query
+  error returns `null` from `exitCode()`.
 
 ## The fake
 

@@ -355,7 +355,6 @@ esac
       memoryMiB: 512,
       network: { kind: "none" },
       mounts: [],
-      lifetimeSeconds: 60,
     });
     if (options.destroyBeforeRun) await sandbox.destroy();
     const controller = new AbortController();

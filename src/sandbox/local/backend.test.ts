@@ -14,6 +14,8 @@ afterAll(() => {
 describeSandboxBackend("unisolated local", () => createUnisolatedLocalBackend({ rootDir }), {
   unsupported: {
     "network-none": "commands run unisolated, with the host's network",
+    "status-error": "in-process backend has no remote status query to fail",
+    gone: "in-process backend has no external provider that can remove a sandbox",
     ...(process.getuid?.() === 0 && {
       "read-only-command": "root ignores the read-only mount's permissions",
     }),

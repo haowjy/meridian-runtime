@@ -23,13 +23,24 @@ export type SandboxCase =
   | "destroy"
   | "destroy-no-wait"
   | "destroy-signal"
-  | "forgotten";
+  | "forgotten"
+  | "status-error"
+  | "gone";
 
 export interface SandboxConformanceOptions {
   /** What the backend needs in every spec (an `image`, say). */
   spec?: Partial<SandboxSpec>;
   /** Cases the backend cannot meet, each with the reason; the suite skips and prints them. */
   unsupported?: Partial<Record<SandboxCase, string>>;
+  /**
+   * Removes `box` at the provider behind its handle's back, used by the `"gone"` case.
+   */
+  removeExternally?: (box: Sandbox) => Promise<void>;
+  /**
+   * Causes status queries (`exitCode`) for `box` to hit a transient backend error while `fn` runs,
+   * used by the `"status-error"` case.
+   */
+  failStatus?: (box: Sandbox, fn: () => Promise<void>) => Promise<void>;
 }
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -78,11 +89,10 @@ export function describeSandboxBackend(
         memoryMiB: 512,
         network: { kind: "none" },
         mounts: [
-          { path: "/work/inputs", prefix: "inputs/", access: "read-only" },
-          { path: "/work/outputs", prefix: "outputs/", access: "read-write" },
+          { path: "/work/inputs", access: "read-only" },
+          { path: "/work/outputs", access: "read-write" },
         ],
         workdir: "/work",
-        lifetimeSeconds: 600,
         ...options.spec,
         ...overrides,
         labels: { conformance: runLabel, ...overrides.labels },
@@ -308,7 +318,7 @@ export function describeSandboxBackend(
         await box.destroy();
         expect(await box.exitCode()).toEqual(expect.any(Number));
         expect((await rest.catch(() => [])).filter((c) => c.type !== "exit")).toEqual([]);
-        expect(await ids(backend, { conformance: runLabel })).not.toContain(box.id);
+        expect(await ids(backend, {})).not.toContain(box.id);
         await expect(collect(box.exec({ command: "echo x", timeoutSeconds: 5 }))).rejects.toThrow(
           SandboxEndedError,
         );
@@ -337,14 +347,55 @@ export function describeSandboxBackend(
         const backend = create();
         const box = await sandbox({ labels: { which: "forgotten" } }, backend);
         const refs = [];
-        for await (const ref of backend.list({ conformance: runLabel, which: "forgotten" })) {
-          refs.push(ref);
+        for await (const ref of backend.list({})) {
+          if (ref.id === box.id) refs.push(ref);
         }
         expect(refs.map((ref) => ref.id)).toEqual([box.id]);
         await box.destroy();
-        expect(await ids(backend, { conformance: runLabel, which: "forgotten" })).toEqual([]);
+        expect(await ids(backend, {})).not.toContain(box.id);
         expect(await refs[0]?.exitCode()).toEqual(expect.any(Number));
       });
+
+      check(
+        "status-error",
+        "exitCode() returns null on a transient status error rather than reporting ended",
+        async () => {
+          if (!options.failStatus) {
+            throw new Error('Pass options.failStatus or mark "status-error" unsupported');
+          }
+          const box = await sandbox();
+          await options.failStatus(box, async () => {
+            expect(await box.exitCode()).toBeNull();
+          });
+          const chunks = await collect(box.exec({ command: "echo ok", timeoutSeconds: 15 }));
+          expect(chunks.at(-1)).toEqual({ type: "exit", code: 0 });
+        },
+      );
+
+      check(
+        "gone",
+        "raises SandboxEndedError when the provider no longer has the sandbox",
+        async () => {
+          if (!options.removeExternally) {
+            throw new Error('Pass options.removeExternally or mark "gone" unsupported');
+          }
+          const box = await sandbox();
+          await options.removeExternally(box);
+          expect(await box.exitCode()).toEqual(expect.any(Number));
+          await expect(
+            collect(box.exec({ command: "echo x", timeoutSeconds: 10 })),
+          ).rejects.toThrow(SandboxEndedError);
+          await expect(box.writeFile("/work/x", new Uint8Array([1]))).rejects.toThrow(
+            SandboxEndedError,
+          );
+          await expect(box.readFile("/work/x", { maxBytes: 10 })).rejects.toThrow(
+            SandboxEndedError,
+          );
+          await expect(box.listDirectory("/work", { limit: 10 })).rejects.toThrow(
+            SandboxEndedError,
+          );
+        },
+      );
     });
   });
 }

@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
-import { KILLED, runCommand, type StopCommand, timerMs, untilEnded } from "../command.js";
+import { KILLED, runCommand, type StopCommand, untilEnded } from "../command.js";
 import {
   type Sandbox,
   type SandboxBackend,
@@ -32,9 +32,8 @@ export function localSandboxPath(rootDir: string, sandboxId: string, sandboxPath
  *
  * Each sandbox is a temporary directory, and a sandbox path `/a/b` is `<directory>/a/b`; commands
  * start in the directory of `workdir` and see the host's filesystem, so they reach mounts by
- * relative paths. Each mount is an empty directory there (its `prefix` is ignored); a
- * `read-only` one refuses `writeFile` and is made unwritable. `image`, `cpu`, `memoryMiB`,
- * `gpu`, `network` and `idleSeconds` are ignored; `lifetimeSeconds` ends the sandbox.
+ * relative paths. Each mount is an empty directory there; a `read-only` one refuses `writeFile`
+ * and is made unwritable. `image`, `cpu`, `memoryMiB`, `gpu` and `network` are ignored.
  */
 export function createUnisolatedLocalBackend(
   options: UnisolatedLocalBackendOptions = {},
@@ -93,7 +92,6 @@ async function createSandbox(
   const end = () => {
     ending ??= (async () => {
       try {
-        clearTimeout(lifetime);
         await Promise.all([...running].map((stop) => stop(KILLED)));
         for (const mount of readOnly) await chmod(local(mount.path), 0o755).catch(() => {});
         await rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -104,8 +102,6 @@ async function createSandbox(
     })();
     return ending;
   };
-  const lifetime = setTimeout(() => void end(), timerMs(spec.lifetimeSeconds));
-  lifetime.unref();
 
   return {
     id,
