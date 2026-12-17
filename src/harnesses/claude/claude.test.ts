@@ -349,13 +349,11 @@ esac
     writeFileSync(join(out, "frames"), ndjson(lines));
     const sandbox = await backend.create({
       name: "claude",
-      labels: {},
       image: "local",
       cpu: 1,
       memoryMiB: 512,
       network: { kind: "none" },
       mounts: [],
-      lifetimeSeconds: 60,
     });
     if (options.destroyBeforeRun) await sandbox.destroy();
     const controller = new AbortController();

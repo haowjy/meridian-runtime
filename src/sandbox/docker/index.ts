@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { constants } from "node:os";
 import { posix } from "node:path";
-import { KILLED, runCommand, type StopCommand, timerMs, untilEnded } from "../command.js";
+import { KILLED, runCommand, type StopCommand, untilEnded } from "../command.js";
 import {
   type Sandbox,
   type SandboxBackend,
@@ -22,20 +22,10 @@ export interface DockerSandboxBackendOptions {
    */
   labelNamespace?: string;
   /**
-   * When `true`, containers use `spec.name` without a random suffix and `create()` attaches to
-   * (and starts if stopped) an existing container with that name. Default: `false`.
+   * Deployment scope written as labels on every created container and used to filter `list()`.
+   * For example, `{ app: "meridian-flow", env: "staging" }`.
    */
-  reuseByName?: boolean;
-  /**
-   * When set, mounts a named Docker volume `${persistentVolumePrefix}${sanitizedName}` at
-   * `spec.workdir` so workspace files persist across container recreation.
-   */
-  persistentVolumePrefix?: string;
-  /**
-   * Whether `destroy()` removes the container (`docker rm -f`). Set to `false` to only stop it
-   * (`docker stop`) so a `reuseByName` container keeps its filesystem. Default: `true`.
-   */
-  removeOnDestroy?: boolean;
+  scope?: Record<string, string>;
 }
 
 /** How long a killed command's process group has after SIGTERM before SIGKILL. */
@@ -50,9 +40,10 @@ const EXIT_TOO_LARGE = 45;
  *
  * Each sandbox is a detached container (`sleep infinity`) with `--init`. `read-only` mounts are
  * mounted as read-only tmpfs so even root inside the container cannot write to them. Only
- * `network: none` isolates; `hosts` and `ipv4` get full egress, which Docker cannot filter. Commands
- * report their `docker exec` process group id before `exec bash -c` so timeouts, aborts, early
- * reader stops and `destroy()` kill the whole process group inside the container.
+ * `network: none` isolates; `internet`, `hosts` and `ipv4` use the default bridge network with
+ * full egress, which Docker cannot filter. Commands report their `docker exec` process group id
+ * before `exec bash -c` so timeouts, aborts, early reader stops and `destroy()` kill the whole
+ * process group inside the container.
  */
 export function createDockerSandboxBackend(
   options: DockerSandboxBackendOptions = {},
@@ -61,68 +52,32 @@ export function createDockerSandboxBackend(
   const rawNs = options.labelNamespace ?? "meridian.sandbox.";
   const ns = rawNs.endsWith(".") ? rawNs : `${rawNs}.`;
   const managedLabel = `${ns}managed`;
-  const labelPrefix = `${ns}label.`;
-  const reuseByName = options.reuseByName ?? false;
-  const removeOnDestroy = options.removeOnDestroy ?? true;
+  const scopePrefix = `${ns}scope.`;
+  const scope = Object.entries(options.scope ?? {});
   const live = new Map<string, Sandbox>();
 
   return {
     async create(spec, signal) {
       signal?.throwIfAborted();
       const baseName = sanitizeContainerName(spec.name);
-      const containerName = reuseByName
-        ? baseName
-        : `${baseName}-${randomBytes(4).toString("hex")}`;
+      const containerName = `${baseName}-${randomBytes(4).toString("hex")}`;
       const workdir = posix.resolve("/", spec.workdir ?? "/");
       const mounts = spec.mounts.map((mount) => ({
         ...mount,
         path: posix.resolve("/", mount.path),
       }));
 
-      let id: string;
-      let createdFresh = false;
-
-      if (reuseByName) {
-        const existing = await inspectContainerState(docker, containerName, signal);
-        const owned = existing && (await isManaged(docker, existing.id, managedLabel, signal));
-        if (existing && !owned) {
-          throw new Error(`container ${containerName} exists and is not a sandbox of this backend`);
-        }
-        if (existing) {
-          id = existing.id;
-          if (!existing.running) {
-            await runDockerChecked(docker, ["start", id], { signal });
-          }
-        } else {
-          id = await startContainer(
-            docker,
-            containerName,
-            baseName,
-            spec,
-            workdir,
-            mounts,
-            managedLabel,
-            labelPrefix,
-            options.persistentVolumePrefix,
-            signal,
-          );
-          createdFresh = true;
-        }
-      } else {
-        id = await startContainer(
-          docker,
-          containerName,
-          baseName,
-          spec,
-          workdir,
-          mounts,
-          managedLabel,
-          labelPrefix,
-          options.persistentVolumePrefix,
-          signal,
-        );
-        createdFresh = true;
-      }
+      const id = await startContainer(
+        docker,
+        containerName,
+        spec,
+        workdir,
+        mounts,
+        managedLabel,
+        scopePrefix,
+        scope,
+        signal,
+      );
 
       try {
         const writableDirs = [
@@ -133,64 +88,34 @@ export function createDockerSandboxBackend(
           signal,
         });
       } catch (error) {
-        if (createdFresh) {
-          await runDocker(docker, ["rm", "-f", id]).catch(() => {});
-        }
+        await runDocker(docker, ["rm", "-f", id]).catch(() => {});
         throw error;
       }
 
-      const sandbox = createDockerSandbox(docker, id, workdir, mounts, spec, removeOnDestroy, () =>
-        live.delete(id),
-      );
+      const sandbox = createDockerSandbox(docker, id, workdir, mounts, spec, () => live.delete(id));
       live.set(id, sandbox);
       return sandbox;
     },
 
-    async *list(labels, signal) {
+    async *list(signal) {
       signal?.throwIfAborted();
-      const ps = await runDockerChecked(
-        docker,
-        ["ps", "--no-trunc", "-q", "--filter", `label=${managedLabel}=1`],
-        { signal },
-      );
+      const args = ["ps", "--no-trunc", "-q", "--filter", `label=${managedLabel}=1`];
+      for (const [key, value] of scope) {
+        args.push("--filter", `label=${scopePrefix}${key}=${value}`);
+      }
+      const ps = await runDockerChecked(docker, args, { signal });
       const ids = ps.stdout
         .toString("utf8")
         .split(/\r?\n/)
         .map((line) => line.trim())
         .filter(Boolean);
-      if (ids.length === 0) return;
-
-      const inspected = await runDockerChecked(
-        docker,
-        ["inspect", "--format", "{{json .}}", ...ids],
-        { signal },
-      );
-      const lines = inspected.stdout
-        .toString("utf8")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-
-      for (const line of lines) {
+      for (const id of ids) {
         signal?.throwIfAborted();
-        const info = JSON.parse(line) as {
-          Id: string;
-          Config?: { Labels?: Record<string, string> | null };
-        };
-        const rawLabels = info.Config?.Labels ?? {};
-        const parsedLabels: Record<string, string> = {};
-        for (const [k, v] of Object.entries(rawLabels)) {
-          if (k.startsWith(labelPrefix)) {
-            parsedLabels[k.slice(labelPrefix.length)] = v;
-          }
-        }
-        if (!Object.entries(labels).every(([k, v]) => parsedLabels[k] === v)) continue;
-
-        const existing = live.get(info.Id);
+        const existing = live.get(id);
         if (existing) {
           yield existing satisfies SandboxRef;
         } else {
-          yield createContainerRef(docker, info.Id, parsedLabels, removeOnDestroy);
+          yield createContainerRef(docker, id);
         }
       }
     },
@@ -200,18 +125,17 @@ export function createDockerSandboxBackend(
 async function startContainer(
   docker: string,
   containerName: string,
-  baseName: string,
   spec: SandboxSpec,
   workdir: string,
   mounts: SandboxMount[],
   managedLabel: string,
-  labelPrefix: string,
-  persistentVolumePrefix: string | undefined,
+  scopePrefix: string,
+  scope: readonly [string, string][],
   signal: AbortSignal | undefined,
 ): Promise<string> {
   const args = ["run", "-d", "--init", "--name", containerName, "--label", `${managedLabel}=1`];
-  for (const [key, value] of Object.entries(spec.labels)) {
-    args.push("--label", `${labelPrefix}${key}=${value}`);
+  for (const [key, value] of scope) {
+    args.push("--label", `${scopePrefix}${key}=${value}`);
   }
   if (spec.memoryMiB > 0) {
     args.push("--memory", `${Math.round(spec.memoryMiB)}m`);
@@ -221,9 +145,6 @@ async function startContainer(
   }
   if (spec.network.kind === "none") {
     args.push("--network", "none");
-  }
-  if (persistentVolumePrefix) {
-    args.push("-v", `${persistentVolumePrefix}${baseName}:${workdir}`);
   }
   for (const mount of mounts) {
     if (mount.access === "read-only") {
@@ -245,7 +166,6 @@ function createDockerSandbox(
   workdir: string,
   mounts: SandboxMount[],
   spec: SandboxSpec,
-  removeOnDestroy: boolean,
   forget: () => void,
 ): Sandbox {
   const running = new Set<StopCommand>();
@@ -259,13 +179,8 @@ function createDockerSandbox(
   const end = () => {
     ending ??= (async () => {
       try {
-        clearTimeout(lifetime);
         await Promise.all([...running].map((stop) => stop(KILLED)));
-        if (removeOnDestroy) {
-          await runDocker(docker, ["rm", "-f", id]).catch(() => {});
-        } else {
-          await runDocker(docker, ["stop", "-t", "2", id]).catch(() => {});
-        }
+        await runDocker(docker, ["rm", "-f", id]).catch(() => {});
       } finally {
         exitCode = KILLED;
         forget();
@@ -274,12 +189,8 @@ function createDockerSandbox(
     return ending;
   };
 
-  const lifetime = setTimeout(() => void end(), timerMs(spec.lifetimeSeconds));
-  lifetime.unref();
-
   return {
     id,
-    labels: { ...spec.labels },
     async exitCode() {
       if (exitCode !== null) return exitCode;
       return queryContainerExitCode(docker, id);
@@ -324,14 +235,20 @@ function createDockerSandbox(
           // Anything else first is docker's own error: the command never started.
           group = /^\d+$/.test(line) ? line : "";
           const rest = group ? head.slice(newline + 1) : head;
-          if (rest) output({ type: "stderr", data: rest });
+          if (group && rest) output({ type: "stderr", data: rest });
           if (pending) signalGroup(pending);
         });
 
         const done = new Promise<number>((resolve, reject) => {
           child.once("error", reject);
           child.once("close", (code, signalName) => {
-            if (group === undefined && head) output({ type: "stderr", data: head });
+            if (!group) {
+              if (code !== 0 && isDockerNotFound(head)) {
+                reject(new SandboxEndedError());
+                return;
+              }
+              if (head) output({ type: "stderr", data: head });
+            }
             resolve(code ?? 128 + (signalName ? constants.signals[signalName] : 0));
           });
         });
@@ -360,7 +277,7 @@ function createDockerSandbox(
       if (mountOf(mounts, target)?.access === "read-only") {
         throw new Error(`${target} is in a read-only mount`);
       }
-      await runDockerChecked(
+      const result = await runDocker(
         docker,
         [
           "exec",
@@ -374,6 +291,11 @@ function createDockerSandbox(
         ],
         { stdin: bytes, signal },
       );
+      if (result.code !== 0) {
+        const stderr = result.stderr.toString("utf8").trim();
+        if (isDockerNotFound(stderr)) throw new SandboxEndedError();
+        throw new Error(`docker writeFile failed (exit ${result.code}): ${stderr}`);
+      }
     },
     async readFile(path, { maxBytes, signal }) {
       assertLive();
@@ -396,9 +318,9 @@ function createDockerSandbox(
       if (result.code === EXIT_MISSING) return { ok: false, reason: "missing" };
       if (result.code === EXIT_TOO_LARGE) return { ok: false, reason: "too_large" };
       if (result.code !== 0) {
-        throw new Error(
-          `docker readFile failed (exit ${result.code}): ${result.stderr.toString("utf8").trim()}`,
-        );
+        const stderr = result.stderr.toString("utf8").trim();
+        if (isDockerNotFound(stderr)) throw new SandboxEndedError();
+        throw new Error(`docker readFile failed (exit ${result.code}): ${stderr}`);
       }
       if (result.stdout.byteLength > maxBytes) return { ok: false, reason: "too_large" };
       return {
@@ -429,9 +351,9 @@ function createDockerSandbox(
       );
       if (result.code === EXIT_MISSING) return { ok: false, reason: "missing" };
       if (result.code !== 0) {
-        throw new Error(
-          `docker listDirectory failed (exit ${result.code}): ${result.stderr.toString("utf8").trim()}`,
-        );
+        const stderr = result.stderr.toString("utf8").trim();
+        if (isDockerNotFound(stderr)) throw new SandboxEndedError();
+        throw new Error(`docker listDirectory failed (exit ${result.code}): ${stderr}`);
       }
       const raw = result.stdout.toString("utf8");
       const tokens = raw.length === 0 ? [] : raw.split("\0");
@@ -451,72 +373,42 @@ function createDockerSandbox(
   };
 }
 
-function createContainerRef(
-  docker: string,
-  id: string,
-  labels: Record<string, string>,
-  removeOnDestroy: boolean,
-): SandboxRef {
+function createContainerRef(docker: string, id: string): SandboxRef {
   let ending: Promise<void> | undefined;
   return {
     id,
-    labels,
     async exitCode() {
       return queryContainerExitCode(docker, id);
     },
     async destroy({ wait = true, signal } = {}) {
       ending ??= (async () => {
-        if (removeOnDestroy) {
-          await runDocker(docker, ["rm", "-f", id]).catch(() => {});
-        } else {
-          await runDocker(docker, ["stop", "-t", "2", id]).catch(() => {});
-        }
+        await runDocker(docker, ["rm", "-f", id]).catch(() => {});
       })();
       if (wait) await untilEnded(ending, signal);
     },
   };
 }
 
-async function inspectContainerState(
-  docker: string,
-  nameOrId: string,
-  signal?: AbortSignal,
-): Promise<{ id: string; running: boolean; exitCode: number } | undefined> {
-  const result = await runDocker(
-    docker,
-    ["inspect", "--format", "{{.Id}} {{.State.Running}} {{.State.ExitCode}}", nameOrId],
-    { signal },
-  );
-  if (result.code !== 0) return undefined;
-  const parts = result.stdout.toString("utf8").trim().split(/\s+/);
-  if (parts.length < 3 || !parts[0]) return undefined;
-  return {
-    id: parts[0],
-    running: parts[1] === "true",
-    exitCode: Number.parseInt(parts[2] ?? String(KILLED), 10),
-  };
-}
-
-async function isManaged(
-  docker: string,
-  id: string,
-  managedLabel: string,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  const result = await runDockerChecked(
-    docker,
-    ["inspect", "--format", "{{json .Config.Labels}}", id],
-    { signal },
-  );
-  const labels = JSON.parse(result.stdout.toString("utf8")) as Record<string, string> | null;
-  return labels?.[managedLabel] === "1";
-}
-
 async function queryContainerExitCode(docker: string, id: string): Promise<number | null> {
-  const state = await inspectContainerState(docker, id).catch(() => undefined);
-  if (!state) return KILLED;
-  if (state.running) return null;
-  return Number.isNaN(state.exitCode) ? KILLED : state.exitCode;
+  const result = await runDocker(docker, [
+    "inspect",
+    "--format",
+    "{{.State.Running}} {{.State.ExitCode}}",
+    id,
+  ]).catch(() => undefined);
+  if (!result) return null;
+  if (result.code !== 0) {
+    return isDockerNotFound(result.stderr.toString("utf8")) ? KILLED : null;
+  }
+  const parts = result.stdout.toString("utf8").trim().split(/\s+/);
+  if (parts.length < 2) return null;
+  if (parts[0] === "true") return null;
+  const code = Number.parseInt(parts[1] ?? String(KILLED), 10);
+  return Number.isNaN(code) ? KILLED : code;
+}
+
+function isDockerNotFound(stderr: string): boolean {
+  return /no such (container|object)|is not running/i.test(stderr);
 }
 
 async function killContainerGroup(
