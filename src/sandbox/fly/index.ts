@@ -56,7 +56,7 @@ export interface FlySpriteCommandLike {
   wait(): Promise<number>;
   kill(signal?: string): void;
   close(): void;
-  once(event: "error", listener: (error: Error) => void): this;
+  on(event: "error", listener: (error: Error) => void): this;
   once(event: "spawn", listener: () => void): this;
 }
 
@@ -384,7 +384,10 @@ function createFlySandbox(
             settled = true;
             handleError(error).then(resolve, reject);
           };
-          cmd.once("error", onError);
+          // `@fly/sprites` emits 'error' multiple times on a failed WebSocket handshake
+          // (ws error, ws close, and start() rejection); keep a listener attached so later
+          // emissions don't crash the process as unhandled 'error' events.
+          cmd.on("error", onError);
           cmd.wait().then((code) => {
             if (settled) return;
             settled = true;
@@ -553,7 +556,7 @@ async function runHelperExec(
       reject(error);
     };
     signal?.addEventListener("abort", onAbort, { once: true });
-    cmd.once("error", onError);
+    cmd.on("error", onError);
     cmd.wait().then((code) => {
       if (settled) return;
       settled = true;

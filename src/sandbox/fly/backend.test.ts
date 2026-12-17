@@ -171,8 +171,9 @@ class MockSpritesClient implements FlySpritesClientLike {
     let open = false;
     setTimeout(() => {
       if (!record || record.status === "deleting") {
-        // Real WebSocket handshake fails without HTTP status on missing Sprite.
+        // Real `@fly/sprites` emits 'error' multiple times on a failed WebSocket handshake.
         emitter.emit("error", new Error("WebSocket error: Unexpected server response: 404"));
+        emitter.emit("error", new Error("WebSocket closed before open: code=1006 reason=none"));
         return;
       }
       open = true;
@@ -290,7 +291,11 @@ class MockSpritesClient implements FlySpritesClientLike {
         stdout.end();
         stderr.end();
       },
-      once(event: string, listener: (error: Error) => void) {
+      on(event: string, listener: (error: Error) => void) {
+        emitter.on(event, listener);
+        return cmd;
+      },
+      once(event: string, listener: () => void) {
         emitter.once(event, listener);
         return cmd;
       },
