@@ -68,34 +68,37 @@ local `docker` CLI. Two constraints shape it:
 
 ## The Fly Sprites backend
 
-`createFlySpritesSandboxBackend` targets Fly.io Sprites 2 with an injectable `FlySpritesClientLike`
-seam so tests run with no network or credentials.
+`createFlySpritesSandboxBackend` targets Fly.io Sprites 2. `fly/client.ts` holds the wire
+protocol behind the `FlySpritesClientLike` seam, so tests run with no network or credentials.
 
-- **Control plane vs exec:** create, fork, get, paged list, delete, checkpoint, network policy and
-  `fs/write` go over HTTP with `Sprites-Api-Version: 2026-12-01`. Command execution runs over
-  `@fly/sprites` WebSocket exec (no 30 s cap, chunked stdin). Because Sprites 2 does not expose
-  `fs/read`, `fs/list`, `mkdir`, `chmod`, or `stat`, those operations run through exec (`readFile`
-  base64-encodes binary content and checks `maxBytes`).
-- **Name segments:** under `namePrefix`, disposable sandboxes are `<namePrefix>s-<name>-<8-hex>`,
-  golden images are `<namePrefix>g-<12-hex>`, and `<namePrefix>v-<volume>` is reserved for future
-  persistent volume Sprites. All names are at most 64 bytes with no `--`. `list()` queries
-  `<namePrefix>s-` only, skipping `deleting` Sprites and returning `error`-status Sprites so the
-  reaper destroys them.
-- **Golden image + fork:** `prepareImage` (a Fly-module export, not a backend method) ensures
-  `<namePrefix>g-<12-hex>` exists from `config.image_url` with baked `cpu`/`memoryMiB`, passes
-  `smokeCommand`, and has a checkpoint; half-made, errored, or resource-mismatched goldens are
-  deleted and recreated, and older goldens beyond `keepGoldens` (default 2) are pruned. `create`
-  forks the golden's cached checkpoint into `<namePrefix>s-<name>-<8-hex>` and rejects specs whose
-  `cpu`/`memoryMiB` differ from the golden (a prefix-narrowed token cannot change `max_cpus` or
-  `max_ram_gb` on a fork). `backend.checkImage(image, { cpu, memoryMiB })` provides a cheap boot
-  check and warms the checkpoint cache.
-- **Network:** `{ kind: "internet" }` makes no network policy call (Sprites 2 grants open internet
-  with no rules and keeps suspend available; any policy forces a warm stop). `none`, `hosts`, and
-  `ipv4` set host-enforced policy rules.
-- **Not-found and status:** `404` / `not_found` and `deleting` status count as ended (`exitCode()`
-  returns `137`, and `exec` / file operations throw `SandboxEndedError`). Any other status query
-  error returns `null` from `exitCode()`. `@fly/sprites` emits `'error'` multiple times on a failed
-  WebSocket handshake, so `exec` attaches a persistent `'error'` listener (`on`, not `once`).
+- **Control plane vs exec:** create, fork, get, list, delete, checkpoints, network policy and
+  `fs/write` are REST with `Sprites-Api-Version: 2026-12-01`. Commands run over `@fly/sprites`
+  WebSocket exec, which has no 30 s cap and takes stdin; HTTP `POST /exec` has both limits. Sprites
+  2 has no file read, list or stat, so `readFile` (base64), `listDirectory` and directory setup run
+  through exec.
+- **A prefix-narrowed token can only fork.** It cannot choose an image, labels, CPUs or memory, so
+  a server holding one forks goldens that `prepareImage` made with an unrestricted token. A golden
+  is keyed by image, `cpu` and `memoryMiB` together: changing resources makes a new golden and
+  leaves the one a running server forks from. It is ready once it has the checkpoint `golden`,
+  which `prepareImage` writes only after the smoke command passed, so a prepare that died part-way
+  leaves a golden without it, which the next prepare deletes and redoes. `create` forks that
+  checkpoint by name, so it needs no lookup and no cache.
+- **Name segments:** under `namePrefix` (empty or ending in `-`), sandboxes are
+  `<namePrefix>s-<name>-<8-hex>`, goldens `<namePrefix>g-<12-hex>`, and `<namePrefix>v-` is
+  reserved for kept volume Sprites. `list()` asks for `<namePrefix>s-` only, so the reaper never
+  sees a golden. It skips `deleting` and returns `error` Sprites so the reaper destroys them.
+- **Pruning keeps the newest goldens by creation time,** not the one deployed: a prepare whose
+  deploy never happened still counts as one of the `keepGoldens`.
+- **Network:** `internet` sets no policy. With no rules a Sprite reaches the internet and can
+  suspend; adding the first rule cold-restarts it, and an idle one with rules may warm-stop
+  instead. `none` and `hosts` map to domain rules. `ipv4` is refused: Sprites 2 address rules
+  need a protocol and a port, so "any protocol to one address" has no mapping.
+- **Ended vs failed:** a 404 or `deleting` means ended: `exitCode()` returns `137`, and an exec
+  whose WebSocket failed before opening, or a file call, throws `SandboxEndedError`. A
+  `fs/write` to a Sprite being deleted answers 500, so a failed write checks the Sprite's status.
+  An exec whose connection closes without an exit (the SDK reports `-1`) throws a plain error,
+  since the command may have run. `@fly/sprites` emits `'error'` several times on a failed
+  handshake, so exec keeps its `'error'` listener attached.
 
 ## The fake
 

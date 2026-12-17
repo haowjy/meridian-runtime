@@ -6,10 +6,8 @@ import type { SandboxSpec } from "../index.js";
 import { describeSandboxBackend, type FakeSandbox, fakeShell } from "../testing/index.js";
 import {
   createFlySpritesSandboxBackend,
-  type FlyCheckpointInfo,
   type FlyNetworkPolicy,
   type FlySpriteCommandLike,
-  type FlySpriteConfig,
   type FlySpriteInfo,
   FlySpritesApiError,
   type FlySpritesClientLike,
@@ -20,12 +18,12 @@ import {
 
 interface MockSpriteRecord {
   name: string;
-  config?: FlySpriteConfig;
+  config?: { imageUrl?: string; cpus?: number; ramGiB?: number };
   labels: string[];
   status: string;
   createdAtMs: number;
   networkPolicy?: FlyNetworkPolicy;
-  checkpoints: FlyCheckpointInfo[];
+  checkpoints: string[];
   files: Map<string, Buffer>;
   dirs: Set<string>;
   modes: Map<string, number>;
@@ -36,7 +34,6 @@ class MockSpritesClient implements FlySpritesClientLike {
   readonly deleted: string[] = [];
   readonly created: string[] = [];
   readonly forked: { source: string; checkpointId: string; target: string }[] = [];
-  listCheckpointsCalls = 0;
   statusError: Error | null = null;
   private clock = 1_700_000_000_000;
 
@@ -94,27 +91,18 @@ class MockSpritesClient implements FlySpritesClientLike {
     this.deleted.push(name);
   }
 
-  async createCheckpoint(spriteName: string): Promise<FlyCheckpointInfo> {
+  async createCheckpoint(spriteName: string, id: string): Promise<void> {
     const record = this.sprites.get(spriteName);
     if (!record) {
       throw new FlySpritesApiError(`Sprite ${spriteName} not found`, 404, "not_found");
     }
-    this.clock += 100;
-    const cp: FlyCheckpointInfo = {
-      id: `v${record.checkpoints.length + 1}`,
-      createTime: new Date(this.clock).toISOString(),
-    };
-    record.checkpoints.push(cp);
-    return cp;
+    record.checkpoints.push(id);
   }
 
-  async listCheckpoints(spriteName: string): Promise<FlyCheckpointInfo[]> {
-    this.listCheckpointsCalls++;
-    const record = this.sprites.get(spriteName);
-    if (!record) {
-      throw new FlySpritesApiError(`Sprite ${spriteName} not found`, 404, "not_found");
+  async getCheckpoint(spriteName: string, id: string): Promise<void> {
+    if (!this.sprites.get(spriteName)?.checkpoints.includes(id)) {
+      throw new FlySpritesApiError(`Checkpoint ${id} not found`, 404, "checkpoint_not_found");
     }
-    return [...record.checkpoints];
   }
 
   async forkSprite(
@@ -126,7 +114,7 @@ class MockSpritesClient implements FlySpritesClientLike {
     if (!source) {
       throw new FlySpritesApiError(`Sprite ${sourceName} not found`, 404, "not_found");
     }
-    if (!source.checkpoints.some((cp) => cp.id === checkpointId)) {
+    if (!source.checkpoints.includes(checkpointId)) {
       throw new FlySpritesApiError(`Checkpoint ${checkpointId} not found`, 404, "not_found");
     }
     if (this.sprites.has(newSpriteName)) {
@@ -228,12 +216,13 @@ class MockSpritesClient implements FlySpritesClientLike {
       try {
         if (script === "true") return 0;
         if (script === "false") return 1;
-        if (script === 'mkdir -p -- "$@"') {
-          for (const dir of scriptArgs) addDir(record, posix.resolve("/", dir));
-          return 0;
-        }
-        if (script === 'chmod 555 -- "$@"') {
-          for (const dir of scriptArgs) record.modes.set(posix.resolve("/", dir), 0o555);
+        const prepareDirs = /^mkdir -p -- "\$@" && shift (\d+) /.exec(script);
+        if (prepareDirs) {
+          const count = Number(prepareDirs[1]);
+          for (const dir of scriptArgs.slice(0, count)) addDir(record, posix.resolve("/", dir));
+          for (const dir of scriptArgs.slice(count)) {
+            record.modes.set(posix.resolve("/", dir), 0o555);
+          }
           return 0;
         }
         if (script.includes('base64 < "$1"')) {
@@ -321,13 +310,7 @@ class MockSpritesClient implements FlySpritesClientLike {
 }
 
 function toInfo(record: MockSpriteRecord): FlySpriteInfo {
-  return {
-    name: record.name,
-    status: record.status,
-    labels: [...record.labels],
-    config: record.config ? { ...record.config } : undefined,
-    createdAtMs: record.createdAtMs,
-  };
+  return { name: record.name, status: record.status, createdAtMs: record.createdAtMs };
 }
 
 function addDir(record: MockSpriteRecord, dir: string): void {
@@ -394,121 +377,70 @@ describe("fly sprites 2 sandbox backend", () => {
         { domain: "*", action: "deny" },
       ],
     });
-    expect(toNetworkPolicy({ kind: "ipv4", address: "10.0.0.1" })).toEqual({
-      rules: [
-        { domain: "10.0.0.1", action: "allow" },
-        { domain: "*", action: "deny" },
-      ],
-    });
+    expect(() => toNetworkPolicy({ kind: "ipv4", address: "10.0.0.1" })).toThrow(/hosts/);
   });
 
-  it("prepares goldens with smoke check, redoes half-made goldens, prunes to newest 2, and checks resources", async () => {
+  it("prepares goldens with smoke check, redoes half-made goldens, keys them by resources, and prunes to newest 2", async () => {
     const client = new MockSpritesClient();
     const prefix = "flow-staging-";
     const backend = createFlySpritesSandboxBackend({ client, namePrefix: prefix });
-    const imageV1 = "ghcr.io/haowjy/meridian-writer-distro:1.0.0";
-    const imageV2 = "ghcr.io/haowjy/meridian-writer-distro:2.0.0";
-    const imageV3 = "ghcr.io/haowjy/meridian-writer-distro:3.0.0";
+    const v1 = { image: "ghcr.io/haowjy/meridian-writer-distro:1.0.0", cpu: 2, memoryMiB: 2048 };
+    const v2 = { ...v1, image: "ghcr.io/haowjy/meridian-writer-distro:2.0.0" };
+    const v3 = { ...v1, image: "ghcr.io/haowjy/meridian-writer-distro:3.0.0" };
+    const g1 = goldenSpriteName(v1, prefix);
 
     // Boot check reports not ready before prepareImage.
-    expect(await backend.checkImage(imageV1, { cpu: 2, memoryMiB: 2048 })).toMatchObject({
-      ready: false,
-      goldenName: goldenSpriteName(imageV1, prefix),
-    });
+    expect(await backend.checkImage(v1)).toMatchObject({ ready: false, goldenName: g1 });
 
     // Smoke failure deletes the golden and throws.
     await expect(
-      prepareImage({
-        client,
-        namePrefix: prefix,
-        image: imageV1,
-        cpu: 2,
-        memoryMiB: 2048,
-        smokeCommand: "false",
-      }),
+      prepareImage({ client, namePrefix: prefix, ...v1, smokeCommand: "false" }),
     ).rejects.toThrow(/Smoke command failed/);
-    expect(client.sprites.has(goldenSpriteName(imageV1, prefix))).toBe(false);
+    expect(client.sprites.has(g1)).toBe(false);
 
-    // Half-made golden (exists without checkpoint) is deleted and redone.
-    const g1 = goldenSpriteName(imageV1, prefix);
-    await client.createSprite(g1, { imageUrl: imageV1, cpus: 2, ramGiB: 2 });
+    // Half-made golden (exists without its checkpoint) is deleted and redone.
+    await client.createSprite(g1, { imageUrl: v1.image, cpus: 2, ramGiB: 2 });
     const prep1 = await prepareImage({
       client,
       namePrefix: prefix,
-      image: imageV1,
-      cpu: 2,
-      memoryMiB: 2048,
+      ...v1,
       labels: { app: "meridian-flow", env: "staging" },
       smokeCommand: "true",
     });
-    expect(prep1).toEqual({ goldenName: g1, checkpointId: "v1", created: true, pruned: [] });
+    expect(prep1).toEqual({ goldenName: g1, created: true, pruned: [] });
     expect(client.sprites.get(g1)?.labels).toEqual(["app:meridian-flow", "env:staging"]);
 
     // Idempotent second call does nothing.
-    const prep1Again = await prepareImage({
-      client,
-      namePrefix: prefix,
-      image: imageV1,
-      cpu: 2,
-      memoryMiB: 2048,
-    });
-    expect(prep1Again).toEqual({ goldenName: g1, checkpointId: "v1", created: false, pruned: [] });
-
-    // Boot check passes and caches the checkpoint id.
-    expect(await backend.checkImage(imageV1, { cpu: 2, memoryMiB: 2048 })).toEqual({
-      ready: true,
+    expect(await prepareImage({ client, namePrefix: prefix, ...v1 })).toEqual({
       goldenName: g1,
-      checkpointId: "v1",
-    });
-    expect(await backend.checkImage(imageV1, { cpu: 4, memoryMiB: 2048 })).toMatchObject({
-      ready: false,
+      created: false,
+      pruned: [],
     });
 
-    // create() rejects a spec whose resources don't match the golden.
-    await expect(
-      backend.create({
-        name: "writer",
-        image: imageV1,
-        cpu: 4,
-        memoryMiB: 2048,
-        network: { kind: "internet" },
-        mounts: [],
-      }),
-    ).rejects.toThrow(/prepareImage/);
+    // Other resources are another golden, so neither check nor create finds one for them.
+    expect(await backend.checkImage(v1)).toEqual({ ready: true, goldenName: g1 });
+    expect(goldenSpriteName({ ...v1, cpu: 4 }, prefix)).not.toBe(g1);
+    expect(await backend.checkImage({ ...v1, cpu: 4 })).toMatchObject({ ready: false });
+    const spec = { network: { kind: "internet" as const }, mounts: [] };
+    await expect(backend.create({ name: "writer", ...v1, cpu: 4, ...spec })).rejects.toThrow(
+      /prepareImage/,
+    );
 
-    // create() uses cached checkpoint id without re-querying listCheckpoints.
-    const callsBefore = client.listCheckpointsCalls;
     const box = await backend.create({
       name: "writer--with__very_long_name_that_exceeds_sixty_four_bytes_easily_1234567890",
-      image: imageV1,
-      cpu: 2,
-      memoryMiB: 2048,
-      network: { kind: "internet" },
-      mounts: [],
+      ...v1,
+      ...spec,
       workdir: "/workspace",
     });
-    expect(client.listCheckpointsCalls).toBe(callsBefore);
     expect(box.id.startsWith(`${prefix}s-`)).toBe(true);
     expect(Buffer.byteLength(box.id, "utf8")).toBeLessThanOrEqual(64);
     expect(box.id).not.toContain("--");
     expect(client.sprites.get(box.id)?.networkPolicy).toBeUndefined();
 
-    // Preparing v2 and v3 keeps newest 2 goldens (v2, v3) and prunes v1.
-    const prep2 = await prepareImage({
-      client,
-      namePrefix: prefix,
-      image: imageV2,
-      cpu: 2,
-      memoryMiB: 2048,
-    });
+    // Preparing v2 and v3 keeps the newest 2 goldens (v2, v3) and prunes v1.
+    const prep2 = await prepareImage({ client, namePrefix: prefix, ...v2 });
     expect(prep2.pruned).toEqual([]);
-    const prep3 = await prepareImage({
-      client,
-      namePrefix: prefix,
-      image: imageV3,
-      cpu: 2,
-      memoryMiB: 2048,
-    });
+    const prep3 = await prepareImage({ client, namePrefix: prefix, ...v3 });
     expect(prep3.pruned).toEqual([g1]);
     expect(client.sprites.has(g1)).toBe(false);
     expect(client.sprites.has(prep2.goldenName)).toBe(true);
