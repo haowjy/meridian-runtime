@@ -575,7 +575,14 @@ describe("fly sprites 2 sandbox backend", () => {
     expect(listed.sort()).toEqual([`${prefix}s-broken-22222222`, `${prefix}s-live-11111111`]);
   });
 
-  it("requires either token or client", () => {
+  it("validates backend options (token/client and namePrefix)", () => {
     expect(() => createFlySpritesSandboxBackend({})).toThrow(/token.*client/i);
+    const client = new MockSpritesClient();
+    expect(() => createFlySpritesSandboxBackend({ client, namePrefix: "flow--staging-" })).toThrow(
+      /namePrefix/,
+    );
+    expect(() =>
+      createFlySpritesSandboxBackend({ client, namePrefix: `${"a".repeat(50)}-` }),
+    ).toThrow(/namePrefix/);
   });
 });

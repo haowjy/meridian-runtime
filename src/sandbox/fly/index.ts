@@ -200,12 +200,14 @@ export async function prepareImage(
   );
   try {
     const smokeSeconds = options.smokeTimeoutSeconds ?? DEFAULT_SMOKE_TIMEOUT_SECONDS;
+    const smokeTimeoutMs = timerMs(smokeSeconds);
     const smoke = await runHelperExec(
       client,
       goldenName,
       options.smokeCommand ?? "true",
       [],
-      combineSignals(signal, timerMs(smokeSeconds)),
+      combineSignals(signal, smokeTimeoutMs),
+      smokeTimeoutMs,
     );
     if (smoke.code !== 0) {
       throw new Error(
@@ -436,6 +438,7 @@ function createFlySandbox(
       try {
         await client.writeFile(name, target, bytes, signal);
       } catch (error) {
+        if (signal?.aborted) throw error;
         // A write to a Sprite being deleted answers 500, not 404.
         if (isNotFoundError(error) || (await isSpriteGone(client, name).catch(() => false))) {
           throw new SandboxEndedError();
@@ -546,10 +549,15 @@ function settleCommand(
       cmd.close();
       fail(new Error(`timed out connecting to Sprite "${name}"`));
     }, connectTimeoutMs);
-    // The SDK fails on input written before its WebSocket opens ('spawn').
+    // The SDK fails on input written before its WebSocket opens ('spawn'), and ignores kill()
+    // while connecting, so if the caller already killed the command signal it as soon as it opens.
     cmd.once("spawn", () => {
       spawned = true;
       clearTimeout(connectTimer);
+      if (killed()) {
+        cmd.kill("SIGTERM");
+        return;
+      }
       if (stdin !== undefined) cmd.stdin.end(stdin);
       else cmd.stdin.end();
     });
@@ -575,6 +583,7 @@ async function runHelperExec(
   script: string,
   args: string[],
   signal?: AbortSignal,
+  connectTimeoutMs = EXEC_CONNECT_TIMEOUT_MS,
 ): Promise<{ code: number; stdout: string; stderr: string }> {
   signal?.throwIfAborted();
   const cmd = client.spawn(spriteName, "bash", ["-c", script, "_", ...args]);
@@ -591,7 +600,14 @@ async function runHelperExec(
   };
   signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    const code = await settleCommand(client, spriteName, cmd, undefined, () => aborted);
+    const code = await settleCommand(
+      client,
+      spriteName,
+      cmd,
+      undefined,
+      () => aborted,
+      connectTimeoutMs,
+    );
     signal?.throwIfAborted();
     return { code, stdout: stdout.join(""), stderr: stderr.join("") };
   } catch (error) {
@@ -675,9 +691,15 @@ function encodeLabels(labels: Record<string, string>): string[] {
 }
 
 function checkNamePrefix(prefix: string): string {
-  if (prefix !== "" && !/^[a-z0-9][a-z0-9._-]*-$/.test(prefix)) {
+  if (prefix === "") return prefix;
+  const maxPrefixBytes = MAX_SPRITE_NAME_BYTES - GOLDEN_SEGMENT.length - GOLDEN_HASH_LENGTH;
+  if (
+    !/^[a-z0-9][a-z0-9._-]*-$/.test(prefix) ||
+    prefix.includes("--") ||
+    Buffer.byteLength(prefix, "utf8") > maxPrefixBytes
+  ) {
     throw new Error(
-      `namePrefix "${prefix}" must be empty or lowercase letters, digits, ".", "_" or "-", ending in "-"`,
+      `namePrefix "${prefix}" must be empty or <= ${maxPrefixBytes} bytes of lowercase letters, digits, ".", "_" or "-", without "--", ending in "-"`,
     );
   }
   return prefix;
