@@ -7,7 +7,6 @@ import {
   SandboxEndedError,
   type SandboxSpec,
 } from "../index.js";
-import { mountOf } from "../mounts.js";
 
 /** What a fake command is handed. `signal` fires when the command is killed; stop then. */
 export interface FakeExecIo {
@@ -36,9 +35,8 @@ export interface FakeSandboxBackend extends SandboxBackend {
 }
 
 /**
- * An in-memory `SandboxBackend` for a product's own tests. Files live in a map; mounts are empty
- * directories and `read-only` ones refuse writes. Commands run through `exec`, by default
- * `fakeShell`. A destroyed sandbox exits 137.
+ * An in-memory `SandboxBackend` for a product's own tests. Files live in a map and commands run
+ * through `exec`, by default `fakeShell`. A destroyed sandbox exits 137.
  */
 export function createFakeSandboxBackend(options: { exec?: FakeExec } = {}): FakeSandboxBackend {
   const run = options.exec ?? fakeShell;
@@ -93,9 +91,7 @@ function createSandbox(
   const addDir = (path: string) => {
     for (let dir = path; !dirs.has(dir); dir = posix.dirname(dir)) dirs.add(dir);
   };
-  const mounts = spec.mounts.map((mount) => ({ ...mount, path: absolute(mount.path) }));
   addDir(absolute(spec.workdir ?? "/"));
-  for (const mount of mounts) addDir(mount.path);
 
   const requests: ExecRequest[] = [];
   const running = new Set<StopCommand>();
@@ -154,9 +150,6 @@ function createSandbox(
       assertLive();
       signal?.throwIfAborted();
       const target = absolute(path);
-      if (mountOf(mounts, target)?.access === "read-only") {
-        throw new Error(`${target} is in a read-only mount`);
-      }
       if (dirs.has(target)) throw new Error(`${target} is a directory`);
       addDir(posix.dirname(target));
       files.set(target, bytes.slice());

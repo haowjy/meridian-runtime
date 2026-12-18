@@ -7,11 +7,9 @@ import {
   type Sandbox,
   type SandboxBackend,
   SandboxEndedError,
-  type SandboxMount,
   type SandboxRef,
   type SandboxSpec,
 } from "../index.js";
-import { mountOf } from "../mounts.js";
 
 export interface DockerSandboxBackendOptions {
   /** Docker CLI binary to invoke. Default: `"docker"`. */
@@ -38,12 +36,11 @@ const EXIT_TOO_LARGE = 45;
 /**
  * A Linux container `SandboxBackend` backed by the local Docker CLI.
  *
- * Each sandbox is a detached container (`sleep infinity`) with `--init`. `read-only` mounts are
- * mounted as read-only tmpfs so even root inside the container cannot write to them. Only
- * `network: none` isolates; `internet`, `hosts` and `ipv4` use the default bridge network with
- * full egress, which Docker cannot filter. Commands report their `docker exec` process group id
- * before `exec bash -c` so timeouts, aborts, early reader stops and `destroy()` kill the whole
- * process group inside the container.
+ * Each sandbox is a detached container (`sleep infinity`) with `--init`. Only `network: none`
+ * isolates; `internet`, `hosts` and `ipv4` use the default bridge network with full egress, which
+ * Docker cannot filter. Commands report their `docker exec` process group id before `exec bash -c`
+ * so timeouts, aborts, early reader stops and `destroy()` kill the whole process group inside the
+ * container.
  */
 export function createDockerSandboxBackend(
   options: DockerSandboxBackendOptions = {},
@@ -62,17 +59,12 @@ export function createDockerSandboxBackend(
       const baseName = sanitizeContainerName(spec.name);
       const containerName = `${baseName}-${randomBytes(4).toString("hex")}`;
       const workdir = posix.resolve("/", spec.workdir ?? "/");
-      const mounts = spec.mounts.map((mount) => ({
-        ...mount,
-        path: posix.resolve("/", mount.path),
-      }));
 
       const id = await startContainer(
         docker,
         containerName,
         spec,
         workdir,
-        mounts,
         managedLabel,
         scopePrefix,
         scope,
@@ -80,11 +72,7 @@ export function createDockerSandboxBackend(
       );
 
       try {
-        const writableDirs = [
-          workdir,
-          ...mounts.filter((mount) => mount.access === "read-write").map((mount) => mount.path),
-        ];
-        await runDockerChecked(docker, ["exec", id, "mkdir", "-p", "--", ...writableDirs], {
+        await runDockerChecked(docker, ["exec", id, "mkdir", "-p", "--", workdir], {
           signal,
         });
       } catch (error) {
@@ -92,7 +80,7 @@ export function createDockerSandboxBackend(
         throw error;
       }
 
-      const sandbox = createDockerSandbox(docker, id, workdir, mounts, spec, () => live.delete(id));
+      const sandbox = createDockerSandbox(docker, id, workdir, spec, () => live.delete(id));
       live.set(id, sandbox);
       return sandbox;
     },
@@ -127,7 +115,6 @@ async function startContainer(
   containerName: string,
   spec: SandboxSpec,
   workdir: string,
-  mounts: SandboxMount[],
   managedLabel: string,
   scopePrefix: string,
   scope: readonly [string, string][],
@@ -146,11 +133,6 @@ async function startContainer(
   if (spec.network.kind === "none") {
     args.push("--network", "none");
   }
-  for (const mount of mounts) {
-    if (mount.access === "read-only") {
-      args.push("--mount", `type=tmpfs,destination=${mount.path},readonly`);
-    }
-  }
   for (const [key, value] of Object.entries(spec.env ?? {})) {
     args.push("-e", `${key}=${value}`);
   }
@@ -164,7 +146,6 @@ function createDockerSandbox(
   docker: string,
   id: string,
   workdir: string,
-  mounts: SandboxMount[],
   spec: SandboxSpec,
   forget: () => void,
 ): Sandbox {
@@ -274,9 +255,6 @@ function createDockerSandbox(
       assertLive();
       signal?.throwIfAborted();
       const target = posix.resolve("/", path);
-      if (mountOf(mounts, target)?.access === "read-only") {
-        throw new Error(`${target} is in a read-only mount`);
-      }
       const result = await runDocker(
         docker,
         [

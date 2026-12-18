@@ -5,12 +5,10 @@ import {
   type Sandbox,
   type SandboxBackend,
   SandboxEndedError,
-  type SandboxMount,
   type SandboxNetwork,
   type SandboxRef,
   type SandboxSpec,
 } from "../index.js";
-import { mountOf } from "../mounts.js";
 import {
   combineSignals,
   type FlyNetworkPolicy,
@@ -301,10 +299,6 @@ export function createFlySpritesSandboxBackend(
       const goldenName = goldenSpriteName(spec, namePrefix);
       const spriteName = buildSpriteName(sandboxPrefix, spec.name);
       const workdir = posix.resolve("/", spec.workdir ?? "/");
-      const mounts = spec.mounts.map((mount) => ({
-        ...mount,
-        path: posix.resolve("/", mount.path),
-      }));
 
       const sprite = await client
         .forkSprite(goldenName, GOLDEN_CHECKPOINT, spriteName, signal)
@@ -319,22 +313,16 @@ export function createFlySpritesSandboxBackend(
       try {
         signal?.throwIfAborted();
         if (policy) await client.updateNetworkPolicy(sprite.name, policy, signal);
-        const dirs = [...new Set([workdir, ...mounts.map((mount) => mount.path)])].filter(
-          (dir) => dir !== "/",
-        );
-        const readOnly = mounts.filter((m) => m.access === "read-only").map((m) => m.path);
-        if (dirs.length > 0) {
+        if (workdir !== "/") {
           const res = await runHelperExec(
             client,
             sprite.name,
-            `mkdir -p -- "$@" && shift ${dirs.length} && if [ "$#" -gt 0 ]; then chmod 555 -- "$@"; fi`,
-            [...dirs, ...readOnly],
+            'mkdir -p -- "$1"',
+            [workdir],
             signal,
           );
           if (res.code !== 0) {
-            throw new Error(
-              `preparing directories failed (exit ${res.code}): ${res.stderr.trim()}`,
-            );
+            throw new Error(`preparing workdir failed (exit ${res.code}): ${res.stderr.trim()}`);
           }
         }
       } catch (error) {
@@ -342,7 +330,7 @@ export function createFlySpritesSandboxBackend(
         throw error;
       }
 
-      const sandbox = createFlySandbox(client, sprite.name, workdir, mounts, spec, () =>
+      const sandbox = createFlySandbox(client, sprite.name, workdir, spec, () =>
         live.delete(sprite.name),
       );
       live.set(sprite.name, sandbox);
@@ -364,7 +352,6 @@ function createFlySandbox(
   client: FlySpritesClientLike,
   name: string,
   workdir: string,
-  mounts: SandboxMount[],
   spec: SandboxSpec,
   forget: () => void,
 ): Sandbox {
@@ -432,9 +419,6 @@ function createFlySandbox(
       assertLive();
       signal?.throwIfAborted();
       const target = posix.resolve("/", path);
-      if (mountOf(mounts, target)?.access === "read-only") {
-        throw new Error(`${target} is in a read-only mount`);
-      }
       try {
         await client.writeFile(name, target, bytes, signal);
       } catch (error) {
@@ -495,7 +479,7 @@ function createSpriteRef(client: FlySpritesClientLike, name: string): SandboxRef
     async exitCode() {
       try {
         const sprite = await client.getSprite(name);
-        return sprite.status === "deleting" ? KILLED : null;
+        return sprite.status === "deleting" || sprite.status === "error" ? KILLED : null;
       } catch (error: unknown) {
         return isNotFoundError(error) ? KILLED : null;
       }
@@ -646,7 +630,7 @@ async function waitUntilSpriteDeleted(
   }
 }
 
-/** Whether the provider no longer has the Sprite; `deleting` counts unless told otherwise. */
+/** Whether the provider no longer has a usable Sprite; `deleting`/`error` count unless waiting for removal. */
 async function isSpriteGone(
   client: FlySpritesClientLike,
   name: string,
@@ -654,7 +638,7 @@ async function isSpriteGone(
 ): Promise<boolean> {
   try {
     const sprite = await client.getSprite(name, signal);
-    return deletingIsGone && sprite.status === "deleting";
+    return deletingIsGone && (sprite.status === "deleting" || sprite.status === "error");
   } catch (error: unknown) {
     if (isNotFoundError(error)) return true;
     throw error;

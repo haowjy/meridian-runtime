@@ -22,12 +22,10 @@ interface MockSpriteRecord {
   config?: { imageUrl?: string; cpus?: number; ramGiB?: number };
   labels: string[];
   status: string;
-  createdAtMs: number;
   networkPolicy?: FlyNetworkPolicy;
   checkpoints: string[];
   files: Map<string, Buffer>;
   dirs: Set<string>;
-  modes: Map<string, number>;
 }
 
 class MockSpritesClient implements FlySpritesClientLike {
@@ -36,7 +34,6 @@ class MockSpritesClient implements FlySpritesClientLike {
   readonly created: string[] = [];
   readonly forked: { source: string; checkpointId: string; target: string }[] = [];
   statusError: Error | null = null;
-  private clock = 1_700_000_000_000;
 
   async createSprite(
     name: string,
@@ -45,7 +42,6 @@ class MockSpritesClient implements FlySpritesClientLike {
     if (this.sprites.has(name)) {
       throw new FlySpritesApiError(`Sprite ${name} already exists`, 409, "already_exists");
     }
-    this.clock += 1_000;
     const record: MockSpriteRecord = {
       name,
       config: {
@@ -55,11 +51,9 @@ class MockSpritesClient implements FlySpritesClientLike {
       },
       labels: [...(options.labels ?? [])],
       status: "running",
-      createdAtMs: this.clock,
       checkpoints: [],
       files: new Map(),
       dirs: new Set(["/"]),
-      modes: new Map(),
     };
     this.sprites.set(name, record);
     this.created.push(name);
@@ -121,17 +115,14 @@ class MockSpritesClient implements FlySpritesClientLike {
     if (this.sprites.has(newSpriteName)) {
       throw new FlySpritesApiError(`Sprite ${newSpriteName} already exists`, 409, "already_exists");
     }
-    this.clock += 1_000;
     const record: MockSpriteRecord = {
       name: newSpriteName,
       config: source.config ? { ...source.config } : undefined,
       labels: [...source.labels],
       status: "running",
-      createdAtMs: this.clock,
       checkpoints: [],
       files: new Map([...source.files.entries()].map(([k, v]) => [k, Buffer.from(v)])),
       dirs: new Set(source.dirs),
-      modes: new Map(source.modes),
     };
     this.sprites.set(newSpriteName, record);
     this.forked.push({ source: sourceName, checkpointId, target: newSpriteName });
@@ -151,10 +142,10 @@ class MockSpritesClient implements FlySpritesClientLike {
     if (!record) {
       throw new FlySpritesApiError(`Sprite ${spriteName} not found`, 404, "not_found");
     }
-    const target = posix.resolve("/", path);
-    if (isReadOnly(record, target)) {
-      throw new Error(`EACCES: permission denied, open '${target}'`);
+    if (record.status === "deleting" || record.status === "error") {
+      throw new FlySpritesApiError(`Sprite ${spriteName} is ${record.status}`, 500);
     }
+    const target = posix.resolve("/", path);
     addDir(record, posix.dirname(target));
     record.files.set(target, Buffer.from(bytes));
   }
@@ -174,7 +165,7 @@ class MockSpritesClient implements FlySpritesClientLike {
 
     let open = false;
     setTimeout(() => {
-      if (!record || record.status === "deleting") {
+      if (!record || record.status === "deleting" || record.status === "error") {
         // Real `@fly/sprites` emits 'error' multiple times on a failed WebSocket handshake.
         emitter.emit("error", new Error("WebSocket error: Unexpected server response: 404"));
         emitter.emit("error", new Error("WebSocket closed before open: code=1006 reason=none"));
@@ -217,13 +208,8 @@ class MockSpritesClient implements FlySpritesClientLike {
       try {
         if (script === "true") return 0;
         if (script === "false") return 1;
-        const prepareDirs = /^mkdir -p -- "\$@" && shift (\d+) /.exec(script);
-        if (prepareDirs) {
-          const count = Number(prepareDirs[1]);
-          for (const dir of scriptArgs.slice(0, count)) addDir(record, posix.resolve("/", dir));
-          for (const dir of scriptArgs.slice(count)) {
-            record.modes.set(posix.resolve("/", dir), 0o555);
-          }
+        if (script === 'mkdir -p -- "$1"') {
+          addDir(record, posix.resolve("/", scriptArgs[0] ?? "/"));
           return 0;
         }
         if (script.includes('base64 < "$1"')) {
@@ -255,9 +241,6 @@ class MockSpritesClient implements FlySpritesClientLike {
           spec: { workdir: cwd } as SandboxSpec,
           async writeFile(p: string, bytes: Uint8Array) {
             const target = posix.resolve("/", p);
-            if (isReadOnly(record, target)) {
-              throw new Error(`EACCES: permission denied, open '${target}'`);
-            }
             addDir(record, posix.dirname(target));
             record.files.set(target, Buffer.from(bytes));
           },
@@ -311,23 +294,12 @@ class MockSpritesClient implements FlySpritesClientLike {
 }
 
 function toInfo(record: MockSpriteRecord): FlySpriteInfo {
-  return { name: record.name, status: record.status, createdAtMs: record.createdAtMs };
+  return { name: record.name, status: record.status };
 }
 
 function addDir(record: MockSpriteRecord, dir: string): void {
   for (let cur = dir; !record.dirs.has(cur); cur = posix.dirname(cur)) {
     record.dirs.add(cur);
-  }
-}
-
-function isReadOnly(record: MockSpriteRecord, target: string): boolean {
-  let cur = target;
-  for (;;) {
-    const mode = record.modes.get(cur);
-    if (mode !== undefined && (mode & 0o200) === 0) return true;
-    const parent = posix.dirname(cur);
-    if (parent === cur) return false;
-    cur = parent;
   }
 }
 
@@ -421,7 +393,7 @@ describe("fly sprites 2 sandbox backend", () => {
     expect(await backend.checkImage(v1)).toEqual({ ready: true, goldenName: g1 });
     expect(goldenSpriteName({ ...v1, cpu: 4 }, prefix)).not.toBe(g1);
     expect(await backend.checkImage({ ...v1, cpu: 4 })).toMatchObject({ ready: false });
-    const spec = { network: { kind: "internet" as const }, mounts: [] };
+    const spec = { network: { kind: "internet" as const } };
     await expect(backend.create({ name: "writer", ...v1, cpu: 4, ...spec })).rejects.toThrow(
       /prepareImage/,
     );
@@ -476,7 +448,6 @@ describe("fly sprites 2 sandbox backend", () => {
       name: "box",
       ...key,
       network: { kind: "internet" },
-      mounts: [],
     });
 
     let closedCount = 0;
@@ -534,7 +505,6 @@ describe("fly sprites 2 sandbox backend", () => {
         ...key,
         workdir: "/workspace",
         network: { kind: "internet" },
-        mounts: [],
       });
       const createAssert = expect(createP).rejects.toThrow(/timed out connecting to Sprite/);
       await vi.advanceTimersByTimeAsync(15_000);
@@ -573,6 +543,30 @@ describe("fly sprites 2 sandbox backend", () => {
     const listed: string[] = [];
     for await (const ref of backend.list()) listed.push(ref.id);
     expect(listed.sort()).toEqual([`${prefix}s-broken-22222222`, `${prefix}s-live-11111111`]);
+
+    // A live handle whose Sprite entered `error` status reports ended and raises SandboxEndedError
+    // so callers can invalidate and retry on a fresh Sprite.
+    await prepareImage({ client, namePrefix: prefix, image: TEST_IMAGE, cpu: 1, memoryMiB: 512 });
+    const box = await backend.create({
+      name: "errored",
+      image: TEST_IMAGE,
+      cpu: 1,
+      memoryMiB: 512,
+      network: { kind: "internet" },
+    });
+    const boxRec = client.sprites.get(box.id);
+    if (boxRec) boxRec.status = "error";
+    expect(await box.exitCode()).toBe(137);
+    await expect(box.writeFile("/x.txt", new Uint8Array([1]))).rejects.toBeInstanceOf(
+      SandboxEndedError,
+    );
+    await expect(
+      (async () => {
+        for await (const _chunk of box.exec({ command: "echo hi", timeoutSeconds: 10 })) {
+          // drain
+        }
+      })(),
+    ).rejects.toBeInstanceOf(SandboxEndedError);
   });
 
   it("validates backend options (token/client and namePrefix)", () => {

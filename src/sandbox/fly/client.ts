@@ -16,7 +16,6 @@ export interface FlyNetworkPolicy {
 export interface FlySpriteInfo {
   readonly name: string;
   readonly status?: string;
-  readonly createdAtMs?: number;
 }
 
 /** Subset of `@fly/sprites` `SpriteCommand` used by this backend. */
@@ -237,11 +236,10 @@ function createHttpFlySpritesClient(config: {
 interface RawSpriteResponse {
   name: string;
   status?: string;
-  created_at_ms?: number;
 }
 
 function toSpriteInfo(raw: RawSpriteResponse): FlySpriteInfo {
-  return { name: raw.name, status: raw.status, createdAtMs: raw.created_at_ms };
+  return { name: raw.name, status: raw.status };
 }
 
 export function combineSignals(

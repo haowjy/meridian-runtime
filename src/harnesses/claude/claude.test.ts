@@ -353,7 +353,6 @@ esac
       cpu: 1,
       memoryMiB: 512,
       network: { kind: "none" },
-      mounts: [],
     });
     if (options.destroyBeforeRun) await sandbox.destroy();
     const controller = new AbortController();

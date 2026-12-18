@@ -16,8 +16,6 @@ export type SandboxCase =
   | "early-stop"
   | "files"
   | "list-directory"
-  | "read-only-write-file"
-  | "read-only-command"
   | "network-none"
   | "list"
   | "destroy"
@@ -87,10 +85,6 @@ export function describeSandboxBackend(
         cpu: 1,
         memoryMiB: 512,
         network: { kind: "none" },
-        mounts: [
-          { path: "/work/inputs", access: "read-only" },
-          { path: "/work/outputs", access: "read-write" },
-        ],
         workdir: "/work",
         ...options.spec,
         ...overrides,
@@ -254,27 +248,6 @@ export function describeSandboxBackend(
         expect(some.ok && some.more).toBe(true);
         expect(some.ok && some.entries).toHaveLength(2);
         expect(await box.listDirectory("/work/outputs/absent", { limit: 10 })).toEqual({
-          ok: false,
-          reason: "missing",
-        });
-      });
-
-      check("read-only-write-file", "refuses writeFile into a read-only mount", async () => {
-        const box = await sandbox();
-        await expect(box.writeFile("/work/inputs/x.txt", new Uint8Array([1]))).rejects.toThrow();
-        expect(await box.readFile("/work/inputs/x.txt", { maxBytes: 10 })).toEqual({
-          ok: false,
-          reason: "missing",
-        });
-      });
-
-      check("read-only-command", "fails a command's write into a read-only mount", async () => {
-        const box = await sandbox();
-        const chunks = await collect(
-          box.exec({ command: "echo x > inputs/x.txt", timeoutSeconds: 30 }),
-        );
-        expect(chunks.at(-1)).not.toEqual({ type: "exit", code: 0 });
-        expect(await box.readFile("/work/inputs/x.txt", { maxBytes: 10 })).toEqual({
           ok: false,
           reason: "missing",
         });

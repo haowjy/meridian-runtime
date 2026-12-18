@@ -36,9 +36,7 @@ allowlist, no rule about commands; `create` rejects with the provider's own erro
 `createUnisolatedLocalBackend` gives no isolation: commands are child processes of the host, as
 its user, with its environment and network. It is for development, tests and a runner on the
 user's own machine. Each sandbox is a temporary directory and sandbox paths map inside it, but a
-command sees the host's filesystem, so it reaches its mounts by paths relative to `workdir`. A
-mount is an empty directory; a `read-only` one refuses `writeFile` and is `chmod 555`, which root
-ignores.
+command sees the host's filesystem.
 
 Two things a cold reader would get wrong:
 
@@ -51,10 +49,8 @@ Two things a cold reader would get wrong:
 ## The Docker backend
 
 `createDockerSandboxBackend` runs detached Linux containers (`sleep infinity`, `--init`) through the
-local `docker` CLI. Two constraints shape it:
+local `docker` CLI. Key constraints:
 
-- `read-only` mounts are passed as `--mount type=tmpfs,destination=<path>,readonly` rather than
-  `chmod 555`, because container images typically run as root and root ignores permission bits.
 - `docker exec` starts its entrypoint in its own session/process group (`PID == PGID`). The
   wrapper prints `$$` as the first line of stderr before `exec bash -c`, which keeps that PGID
   without `setsid -w` (which prints to stderr when killed) or a pid file in the container, so
@@ -96,8 +92,10 @@ protocol behind the `FlySpritesClientLike` seam, so tests run with no network or
   suspend; adding the first rule cold-restarts it, and an idle one with rules may warm-stop
   instead. `none` and `hosts` map to domain rules. `ipv4` is refused: Sprites 2 address rules
   need a protocol and a port, so "any protocol to one address" has no mapping.
-- **Ended vs failed:** a 404 or `deleting` means ended: `exitCode()` returns `137`, and an exec
-  whose WebSocket failed before opening, or a file call, throws `SandboxEndedError`. Exec's
+- **Ended vs failed:** a 404, `deleting`, or `error` means ended: `exitCode()` returns `137`, and
+  an exec whose WebSocket failed before opening, or a file call, throws `SandboxEndedError` (so a
+  caller holding an `error` Sprite invalidates and retries, while `list()` still yields `error`
+  Sprites for a boot reaper to destroy). Exec's
   WebSocket connection has a 15 s time limit (throwing `SandboxEndedError` only if the Sprite is
   gone, otherwise a plain error) so `readFile`, `listDirectory` and `create`'s directory setup
   cannot hang indefinitely. A

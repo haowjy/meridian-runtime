@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { constants, tmpdir } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
 import { KILLED, runCommand, type StopCommand, untilEnded } from "../command.js";
@@ -10,7 +10,6 @@ import {
   type SandboxRef,
   type SandboxSpec,
 } from "../index.js";
-import { mountOf } from "../mounts.js";
 
 export interface UnisolatedLocalBackendOptions {
   /** Where each sandbox's directory is made. Default: the OS temporary directory. */
@@ -31,9 +30,8 @@ export function localSandboxPath(rootDir: string, sandboxId: string, sandboxPath
  * development, tests and a runner on the user's own machine.
  *
  * Each sandbox is a temporary directory, and a sandbox path `/a/b` is `<directory>/a/b`; commands
- * start in the directory of `workdir` and see the host's filesystem, so they reach mounts by
- * relative paths. Each mount is an empty directory there; a `read-only` one refuses `writeFile`
- * and is made unwritable. `image`, `cpu`, `memoryMiB`, `gpu` and `network` are ignored.
+ * start in the directory of `workdir` and see the host's filesystem. `image`, `cpu`, `memoryMiB`,
+ * `gpu` and `network` are ignored.
  */
 export function createUnisolatedLocalBackend(
   options: UnisolatedLocalBackendOptions = {},
@@ -74,11 +72,7 @@ async function createSandbox(
   const dir = join(rootDir, id);
   const local = (path: string) => localSandboxPath(rootDir, id, path);
   const workdir = local(spec.workdir ?? "/");
-  const mounts = spec.mounts.map((mount) => ({ ...mount, path: posix.resolve("/", mount.path) }));
-  const readOnly = mounts.filter((mount) => mount.access === "read-only");
   await mkdir(workdir, { recursive: true });
-  for (const mount of mounts) await mkdir(local(mount.path), { recursive: true });
-  for (const mount of readOnly) await chmod(local(mount.path), 0o555);
 
   const running = new Set<StopCommand>();
   let ending: Promise<void> | undefined;
@@ -91,7 +85,6 @@ async function createSandbox(
     ending ??= (async () => {
       try {
         await Promise.all([...running].map((stop) => stop(KILLED)));
-        for (const mount of readOnly) await chmod(local(mount.path), 0o755).catch(() => {});
         await rm(dir, { recursive: true, force: true }).catch(() => {});
       } finally {
         exitCode = KILLED;
@@ -158,9 +151,6 @@ async function createSandbox(
       assertLive();
       signal?.throwIfAborted();
       const target = posix.resolve("/", path);
-      if (mountOf(mounts, target)?.access === "read-only") {
-        throw new Error(`${target} is in a read-only mount`);
-      }
       await mkdir(dirname(local(target)), { recursive: true });
       await writeFile(local(target), bytes, { signal });
     },

@@ -7,12 +7,6 @@ export type SandboxNetwork =
   /** Any protocol, to one address. */
   | { kind: "ipv4"; address: string };
 
-export interface SandboxMount {
-  /** Absolute, in the sandbox. */
-  path: string;
-  access: "read-only" | "read-write";
-}
-
 export interface SandboxSpec {
   /** The backend adds a random suffix, so a leftover never blocks a new one. */
   name: string;
@@ -22,7 +16,6 @@ export interface SandboxSpec {
   memoryMiB: number;
   gpu?: string;
   network: SandboxNetwork;
-  mounts: SandboxMount[];
   env?: Record<string, string>;
   /** Absolute, in the sandbox; where commands start. */
   workdir?: string;
@@ -66,7 +59,7 @@ export interface Sandbox extends SandboxRef {
    * iterating, not from the call.
    */
   exec(request: ExecRequest, signal?: AbortSignal): AsyncIterable<ExecChunk>;
-  /** Creates missing parent directories. Rejects for a path in a `read-only` mount. */
+  /** Creates missing parent directories. */
   writeFile(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void>;
   /** `missing` and `too_large` are answers, not errors. */
   readFile(
