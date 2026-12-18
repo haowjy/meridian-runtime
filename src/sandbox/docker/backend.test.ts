@@ -19,45 +19,17 @@ const dockerReady = isDockerReady();
 
 describe.skipIf(!dockerReady)("docker sandbox backend", () => {
   const labelNamespace = `meridian.test.${randomUUID().slice(0, 8)}`;
+  const scope = { app: "meridian-test", env: "ci" };
 
-  describeSandboxBackend("docker", () => createDockerSandboxBackend({ labelNamespace }), {
+  describeSandboxBackend("docker", () => createDockerSandboxBackend({ labelNamespace, scope }), {
     spec: { image: TEST_IMAGE },
+    async removeExternally(box) {
+      execFileSync("docker", ["rm", "-f", box.id], { stdio: "ignore" });
+    },
+    unsupported: {
+      "status-error": "real docker daemon cannot inject transient status errors",
+    },
   });
-
-  it("reuses a named container across stop and start when reuseByName is enabled", async () => {
-    const name = `reuse-${randomUUID().slice(0, 8)}`;
-    const backend = createDockerSandboxBackend({
-      labelNamespace,
-      reuseByName: true,
-      removeOnDestroy: false,
-    });
-    const spec = {
-      name,
-      labels: { kind: "persistent" },
-      image: TEST_IMAGE,
-      cpu: 1,
-      memoryMiB: 256,
-      network: { kind: "none" as const },
-      mounts: [],
-      workdir: "/work",
-      lifetimeSeconds: 600,
-    };
-
-    const first = await backend.create(spec);
-    try {
-      await first.writeFile("/work/persist.txt", new TextEncoder().encode("still here"));
-      await first.destroy();
-      expect(await first.exitCode()).toEqual(expect.any(Number));
-
-      const second = await backend.create(spec);
-      expect(second.id).toBe(first.id);
-      const read = await second.readFile("/work/persist.txt", { maxBytes: 100 });
-      expect(read.ok && new TextDecoder().decode(read.bytes)).toBe("still here");
-      await second.destroy();
-    } finally {
-      execFileSync("docker", ["rm", "-f", name], { stdio: "ignore" });
-    }
-  }, 30_000);
 
   it("leaves no test containers behind", () => {
     const remaining = execFileSync(

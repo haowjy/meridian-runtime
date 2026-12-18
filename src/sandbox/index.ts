@@ -1,35 +1,24 @@
 export type SandboxNetwork =
   | { kind: "none" }
+  /** Public internet. */
+  | { kind: "internet" }
   /** A TLS name allowlist. */
   | { kind: "hosts"; hosts: string[] }
   /** Any protocol, to one address. */
   | { kind: "ipv4"; address: string };
 
-export interface SandboxMount {
-  /** Absolute, in the sandbox. */
-  path: string;
-  /** A key prefix in the backend's bucket. */
-  prefix: string;
-  access: "read-only" | "read-write";
-}
-
 export interface SandboxSpec {
   /** The backend adds a random suffix, so a leftover never blocks a new one. */
   name: string;
-  labels: Record<string, string>;
-  /** A registry reference pinned by digest. */
+  /** An OCI image reference (for example, `ghcr.io/org/image:tag` or digest). */
   image: string;
   cpu: number;
   memoryMiB: number;
   gpu?: string;
   network: SandboxNetwork;
-  mounts: SandboxMount[];
   env?: Record<string, string>;
   /** Absolute, in the sandbox; where commands start. */
   workdir?: string;
-  /** The provider's safety net, not the real limit. */
-  lifetimeSeconds: number;
-  idleSeconds?: number;
 }
 
 export interface ExecRequest {
@@ -49,8 +38,10 @@ export type ExecChunk =
 /** What a listing returns. */
 export interface SandboxRef {
   id: string;
-  labels: Record<string, string>;
-  /** Null while it runs. A sandbox the provider no longer knows has ended: a number, never a throw. */
+  /**
+   * Null while it runs or when status cannot be read. A number only once the provider reports it
+   * ended or no longer exists; never throws.
+   */
   exitCode(): Promise<number | null>;
   /**
    * Asks the provider to end the sandbox, then waits until the provider reports it ended.
@@ -68,7 +59,7 @@ export interface Sandbox extends SandboxRef {
    * iterating, not from the call.
    */
   exec(request: ExecRequest, signal?: AbortSignal): AsyncIterable<ExecChunk>;
-  /** Creates missing parent directories. Rejects for a path in a `read-only` mount. */
+  /** Creates missing parent directories. */
   writeFile(path: string, bytes: Uint8Array, signal?: AbortSignal): Promise<void>;
   /** `missing` and `too_large` are answers, not errors. */
   readFile(
@@ -88,13 +79,14 @@ export interface Sandbox extends SandboxRef {
 export interface SandboxBackend {
   /** Rejects with the provider's error, or with the abort; the package does not classify it. */
   create(spec: SandboxSpec, signal?: AbortSignal): Promise<Sandbox>;
-  /** Live sandboxes carrying every given label; `{}` lists every sandbox of the backend. */
-  list(labels: Record<string, string>, signal?: AbortSignal): AsyncIterable<SandboxRef>;
+  /** Live sandboxes in this backend's deployment scope. */
+  list(signal?: AbortSignal): AsyncIterable<SandboxRef>;
 }
 
 /**
- * The provider would not start the operation because the sandbox is ending. Nothing ran, so the
- * host may use another sandbox. An error from a command that did start is never this.
+ * The provider would not start the operation because the sandbox has ended or no longer exists.
+ * Nothing ran, so the host may use another sandbox. An error from a command that did start is
+ * never this.
  */
 export class SandboxEndedError extends Error {
   constructor(message = "the sandbox has ended") {
