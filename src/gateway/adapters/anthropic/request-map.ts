@@ -20,6 +20,7 @@ import type {
   ToolResultPart,
 } from "../../domain/index.js";
 import { wireMediaSource } from "../../domain/media.js";
+import { selectAnthropicCacheBreakpoints } from "../../domain/prompt-cache-marks.js";
 import { anthropicToolSchema } from "./tool-schema.js";
 
 /** The `cache_control` each supported lifetime, in seconds, is sent as. */
@@ -310,28 +311,30 @@ function markCachePrefix(
   system: BetaTextBlockParam[] | undefined;
   messages: WireMessage[];
 } {
+  const plan = selectAnthropicCacheBreakpoints(
+    tools?.length ?? 0,
+    systemBlocks.length,
+    messages.map((message) => message.role),
+  );
+
   let markedTools = tools;
-  if (tools && tools.length > 0) {
+  if (tools && plan.toolIndex !== null) {
     markedTools = [...tools];
-    const last = markedTools.length - 1;
-    markedTools[last] = { ...markedTools[last], cache_control: cacheControl };
+    markedTools[plan.toolIndex] = { ...markedTools[plan.toolIndex], cache_control: cacheControl };
   }
 
   const system: BetaTextBlockParam[] | undefined =
     systemBlocks.length > 0
       ? systemBlocks.map((text, index) =>
-          index === 0
+          index === plan.systemBlockIndex
             ? { type: "text", text, cache_control: cacheControl }
             : { type: "text", text },
         )
       : undefined;
 
   const marked = [...messages];
-  let remaining = 2;
-  for (let index = marked.length - 1; index >= 0 && remaining > 0; index--) {
+  for (const index of plan.messageIndices) {
     const message = marked[index];
-    if (message.role !== "user") continue;
-    remaining--;
     marked[index] = { ...message, content: markLastBlock(message.content, cacheControl) };
   }
   return {

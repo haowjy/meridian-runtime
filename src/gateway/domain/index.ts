@@ -24,6 +24,11 @@ export {
   PDF_PAGE_TOKENS,
   placeMedia,
 } from "./media.js";
+export {
+  type PromptCacheMark,
+  type PromptCacheMarksResult,
+  resolvePromptCacheMarks,
+} from "./prompt-cache-marks.js";
 export * from "./resolve-call.js";
 export {
   BYTES_PER_TOKEN,

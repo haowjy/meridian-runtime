@@ -257,7 +257,10 @@ adapter marks the last tool definition (when tools are present), the first syste
 chats), and the last block of the two most recent wire `user` messages (tool results are user turns
 there). Wire user messages never carry thinking blocks. DeepSeek gets no marks and keeps a joined
 `system` string (`"\n\n"` between blocks). The request carries no marks of its own, so every
-Anthropic-format request is marked the same way.
+Anthropic-format request is marked the same way. `resolvePromptCacheMarks(request, model)`
+(`domain/prompt-cache-marks.ts`, exported from `./gateway`) shares `selectAnthropicCacheBreakpoints`
+with `markCachePrefix` so callers inspecting a canonical request see the exact breakpoint positions
+without re-implementing wire merging or user-turn counting.
 
 `Usage.cacheWriteLongTokens` (Anthropic's `cache_creation.ephemeral_1h_input_tokens`; OpenAI's
 `cache_write_tokens_details.ttl_12h_tokens`) is the long part of `cacheWriteTokens`, for a host that
