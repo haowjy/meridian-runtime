@@ -28,6 +28,17 @@ const CACHE_CONTROL_BY_TTL = new Map<number, CacheControl>([
   [60 * 60, { type: "ephemeral", ttl: "1h" }],
 ]);
 
+/** The `cache_control` this call's breakpoints carry, or none when the call places no marks. */
+export function cacheControlFor(
+  model: Pick<ModelInfo, "promptCache">,
+  call: Pick<ResolvedCall, "cacheTtlSeconds">,
+): CacheControl | undefined {
+  // Only an explicit-cache model gets cache_control: DeepSeek, on this adapter, caches on its own.
+  return model.promptCache.kind === "explicit" && call.cacheTtlSeconds !== null
+    ? CACHE_CONTROL_BY_TTL.get(call.cacheTtlSeconds)
+    : undefined;
+}
+
 export function assertModelOnWire(
   model: Pick<ModelInfo, "id" | "promptCache" | "reasoning" | "maxOutputTokens">,
 ): void {
@@ -64,8 +75,16 @@ type AnthropicContentBlock = Extract<
 >;
 type MediaBlock = Extract<AnthropicContentBlock, { type: "image" | "document" }>;
 type WireMessage = { role: "user" | "assistant"; content: string | AnthropicContentBlock[] };
+/** A canonical part, by its message's index in `request.messages` and its index in that message. */
+interface PartRef {
+  messageIndex: number;
+  partIndex: number;
+}
+/** A wire message and the canonical part its last block came from. */
+type SourcedMessage = { message: WireMessage; lastPart: PartRef };
 
 type MapTarget = Pick<ModelInfo, "id" | "providerModelId" | "provider" | "wire">;
+export type ConversationTarget = MapTarget & Pick<ModelInfo, "reasoning">;
 type ThinkingConfig = Extract<
   BetaThinkingConfigParam,
   { type: "adaptive" | "enabled" | "disabled" }
@@ -192,35 +211,56 @@ function textFromParts(parts: ContentPart[]): string {
 
 function mapMessage(
   message: Message,
+  messageIndex: number,
   target: MapTarget,
   thinking: ThinkingConfig | undefined,
-): WireMessage | null {
+): SourcedMessage | null {
   if (message.role === "system") return null;
+  const sourced = (content: WireMessage["content"], partIndex: number): SourcedMessage => ({
+    message: { role: message.role === "assistant" ? "assistant" : "user", content },
+    lastPart: { messageIndex, partIndex },
+  });
 
   if (message.role === "tool") {
-    const results = message.content.filter((p) => p.type === "tool_result");
+    const results = message.content.flatMap((part, partIndex) =>
+      part.type === "tool_result" ? [{ part, partIndex }] : [],
+    );
+    // An error result's media follow the tool results as ordinary user content.
+    const errorMedia = results
+      .filter(({ part }) => part.isError)
+      .flatMap(({ part, partIndex }) =>
+        part.content.flatMap((c) => (c.type === "media" ? [{ media: c, partIndex }] : [])),
+      );
     const blocks = [
-      ...results.map((p) => mapToolResult(p, target)),
-      // An error result's media follow the tool results as ordinary user content.
-      ...results
-        .filter((p) => p.isError)
-        .flatMap((p) => p.content.filter((c) => c.type === "media"))
-        .map((p) => mapMediaToAnthropicBlock(p, target)),
+      ...results.map(({ part }) => mapToolResult(part, target)),
+      ...errorMedia.map(({ media }) => mapMediaToAnthropicBlock(media, target)),
     ];
-    return blocks.length > 0 ? { role: "user", content: blocks } : null;
+    const last = errorMedia.at(-1) ?? results.at(-1);
+    return last ? sourced(blocks, last.partIndex) : null;
   }
 
   const hasOnlyText = message.content.every((p) => p.type === "text");
   if (hasOnlyText && message.content.length > 0) {
     const text = textFromParts(message.content);
     if (text.length === 0) return null;
-    return { role: message.role, content: text };
+    const lastText = message.content.reduce(
+      (last, p, index) => (p.type === "text" && p.text.length > 0 ? index : last),
+      -1,
+    );
+    return sourced(text, lastText);
   }
 
-  const blocks = message.content
-    .map((part) => mapContentPartToAnthropicBlock(part, target, thinking))
-    .filter((p): p is AnthropicContentBlock => p !== null);
-  return blocks.length > 0 ? { role: message.role, content: blocks } : null;
+  const blocks = message.content.flatMap((part, partIndex) => {
+    const block = mapContentPartToAnthropicBlock(part, target, thinking);
+    return block ? [{ block, partIndex }] : [];
+  });
+  const last = blocks.at(-1);
+  return last
+    ? sourced(
+        blocks.map(({ block }) => block),
+        last.partIndex,
+      )
+    : null;
 }
 
 function messageContentBlocks(content: WireMessage["content"]): AnthropicContentBlock[] {
@@ -250,34 +290,88 @@ function ensureThinkingBeforeToolUse(messages: WireMessage[]): WireMessage[] {
   });
 }
 
-function mergeConsecutiveSameRole(messages: WireMessage[]): WireMessage[] {
-  const merged: WireMessage[] = [];
+function mergeConsecutiveSameRole(messages: SourcedMessage[]): SourcedMessage[] {
+  const merged: SourcedMessage[] = [];
 
-  for (const message of messages) {
+  for (const sourced of messages) {
     const previous = merged.at(-1);
-    if (!previous || previous.role !== message.role) {
-      merged.push(message);
+    if (!previous || previous.message.role !== sourced.message.role) {
+      merged.push(sourced);
       continue;
     }
 
     const content = [
-      ...messageContentBlocks(previous.content),
-      ...messageContentBlocks(message.content),
+      ...messageContentBlocks(previous.message.content),
+      ...messageContentBlocks(sourced.message.content),
     ];
     merged[merged.length - 1] = {
-      ...previous,
-      content,
+      message: { ...previous.message, content },
+      lastPart: sourced.lastPart,
     };
   }
 
   return merged;
 }
 
-function extractSystemBlocks(messages: Message[]): string[] {
-  return messages
-    .flatMap((m) => (m.role === "system" ? m.content : []))
-    .filter((p): p is TextPart => p.type === "text" && p.text.length > 0)
-    .map((p) => p.text);
+function extractSystemBlocks(messages: readonly Message[]): Array<{ text: string; part: PartRef }> {
+  return messages.flatMap((m, messageIndex) =>
+    m.role === "system"
+      ? m.content.flatMap((p, partIndex) =>
+          p.type === "text" && p.text.length > 0
+            ? [{ text: p.text, part: { messageIndex, partIndex } }]
+            : [],
+        )
+      : [],
+  );
+}
+
+/**
+ * The conversation as Anthropic receives it: wire messages after merging and thinking repair,
+ * the canonical part behind each one's last block, and the system text blocks.
+ */
+export function mapAnthropicConversation(
+  messages: readonly Message[],
+  model: ConversationTarget,
+  call: Pick<ResolvedCall, "reasoning">,
+) {
+  const effort = call.reasoning === "default" ? undefined : call.reasoning.effort;
+  const thinking = mapThinking(model.reasoning, effort);
+  const merged = mergeConsecutiveSameRole(
+    messages.flatMap((message, index) => mapMessage(message, index, model, thinking) ?? []),
+  );
+  const wire = merged.map((m) => m.message);
+  return {
+    effort,
+    thinking,
+    messages:
+      model.reasoning.thinksByDefault && thinking?.type !== "disabled"
+        ? ensureThinkingBeforeToolUse(wire)
+        : wire,
+    lastParts: merged.map((m) => m.lastPart),
+    system: extractSystemBlocks(messages),
+  };
+}
+
+/**
+ * Up to 4 cache breakpoints within Anthropic's limit:
+ * 1. Last tool definition (shared across chats with the same tool surface).
+ * 2. First system block (static agent prompt); later system blocks carry per-chat context unmarked.
+ * 3. Last block of the two most recent wire user messages.
+ */
+export function cacheBreakpoints(
+  toolCount: number,
+  systemBlockCount: number,
+  messages: readonly Pick<WireMessage, "role">[],
+): { toolIndex: number | null; systemBlockIndex: number | null; messageIndices: number[] } {
+  const messageIndices: number[] = [];
+  for (let index = messages.length - 1; index >= 0 && messageIndices.length < 2; index--) {
+    if (messages[index].role === "user") messageIndices.unshift(index);
+  }
+  return {
+    toolIndex: toolCount > 0 ? toolCount - 1 : null,
+    systemBlockIndex: systemBlockCount > 0 ? 0 : null,
+    messageIndices,
+  };
 }
 
 /** Thinking blocks cannot carry a cache mark. */
@@ -294,12 +388,6 @@ function markLastBlock(
   return blocks;
 }
 
-/**
- * Mark up to 4 cache breakpoints within Anthropic's limit:
- * 1. Last tool definition (shared across chats with the same tool surface).
- * 2. First system block (static agent prompt); later system blocks carry per-chat context unmarked.
- * 3. Last block of the two most recent wire user messages.
- */
 function markCachePrefix(
   tools: BetaTool[] | undefined,
   systemBlocks: readonly string[],
@@ -310,28 +398,26 @@ function markCachePrefix(
   system: BetaTextBlockParam[] | undefined;
   messages: WireMessage[];
 } {
+  const plan = cacheBreakpoints(tools?.length ?? 0, systemBlocks.length, messages);
+
   let markedTools = tools;
-  if (tools && tools.length > 0) {
+  if (tools && plan.toolIndex !== null) {
     markedTools = [...tools];
-    const last = markedTools.length - 1;
-    markedTools[last] = { ...markedTools[last], cache_control: cacheControl };
+    markedTools[plan.toolIndex] = { ...markedTools[plan.toolIndex], cache_control: cacheControl };
   }
 
   const system: BetaTextBlockParam[] | undefined =
     systemBlocks.length > 0
       ? systemBlocks.map((text, index) =>
-          index === 0
+          index === plan.systemBlockIndex
             ? { type: "text", text, cache_control: cacheControl }
             : { type: "text", text },
         )
       : undefined;
 
   const marked = [...messages];
-  let remaining = 2;
-  for (let index = marked.length - 1; index >= 0 && remaining > 0; index--) {
+  for (const index of plan.messageIndices) {
     const message = marked[index];
-    if (message.role !== "user") continue;
-    remaining--;
     marked[index] = { ...message, content: markLastBlock(message.content, cacheControl) };
   }
   return {
@@ -380,25 +466,15 @@ export function toAnthropicMessageParams(
   >,
   call: ResolvedCall,
 ): MessageCreateParamsStreaming {
-  // Only an explicit-cache model gets cache_control: DeepSeek, on this adapter, caches on its own.
-  const cacheControl =
-    model.promptCache.kind === "explicit" && call.cacheTtlSeconds !== null
-      ? CACHE_CONTROL_BY_TTL.get(call.cacheTtlSeconds)
-      : undefined;
-  const effort = call.reasoning === "default" ? undefined : call.reasoning.effort;
-  const thinking = mapThinking(model.reasoning, effort);
+  const cacheControl = cacheControlFor(model, call);
   const tools = mapTools(request.tools, model.projectToolSchema === true);
-  const messages = mergeConsecutiveSameRole(
-    request.messages
-      .map((message) => mapMessage(message, model, thinking))
-      .filter((m): m is WireMessage => m !== null),
-  );
-
-  const repaired =
-    model.reasoning.thinksByDefault && thinking?.type !== "disabled"
-      ? ensureThinkingBeforeToolUse(messages)
-      : messages;
-  const systemBlocks = extractSystemBlocks(request.messages);
+  const {
+    effort,
+    thinking,
+    messages: repaired,
+    system: systemParts,
+  } = mapAnthropicConversation(request.messages, model, call);
+  const systemBlocks = systemParts.map((block) => block.text);
   const {
     tools: wireTools,
     system,

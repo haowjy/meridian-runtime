@@ -257,7 +257,11 @@ adapter marks the last tool definition (when tools are present), the first syste
 chats), and the last block of the two most recent wire `user` messages (tool results are user turns
 there). Wire user messages never carry thinking blocks. DeepSeek gets no marks and keeps a joined
 `system` string (`"\n\n"` between blocks). The request carries no marks of its own, so every
-Anthropic-format request is marked the same way.
+Anthropic-format request is marked the same way. `resolvePromptCacheMarks(request, model, call)`
+(`./gateway`) reports those marks as indices into the canonical request by running the adapter's
+own mapping, which records the canonical part behind each wire message's last block. It needs the
+call because which messages reach the wire, and so which user turns merge, depends on it: a call
+that drops an assistant turn's only reasoning joins the user turns on either side.
 
 `Usage.cacheWriteLongTokens` (Anthropic's `cache_creation.ephemeral_1h_input_tokens`; OpenAI's
 `cache_write_tokens_details.ttl_12h_tokens`) is the long part of `cacheWriteTokens`, for a host that
