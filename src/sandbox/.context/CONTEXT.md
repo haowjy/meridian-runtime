@@ -69,7 +69,9 @@ protocol behind the `FlySpritesClientLike` seam, so tests run with no network or
 
 - **Control plane vs exec:** create, fork, get, list, delete, checkpoints, network policy and
   `fs/write` are REST with `Sprites-Api-Version: 2026-12-01`. Commands run over `@fly/sprites`
-  WebSocket exec, which has no 30 s cap and takes stdin; HTTP `POST /exec` has both limits. Sprites
+  WebSocket exec, which has no 30 s cap and takes stdin; HTTP `POST /exec` has both limits. Exec's URL
+  is refused over about 8 KiB (measured 2026-12-22: 8,045 characters opened, 8,445 failed, reported
+  only as `WebSocket error: TypeError`), so a caller's command is sent on stdin. Sprites
   2 has no file read, list or stat, so `readFile` (base64), `listDirectory` and directory setup run
   through exec.
 - **A prefix-narrowed token can only fork.** It cannot choose an image, labels, CPUs or memory, so

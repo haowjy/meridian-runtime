@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { KILLED, runCommand, type StopCommand, timerMs, untilEnded } from "../command.js";
 import {
+  type ExecRequest,
   type Sandbox,
   type SandboxBackend,
   SandboxEndedError,
@@ -51,6 +52,13 @@ const KILL_GRACE_MS = 2_000;
 /** Exit codes reserved by our remote file helper scripts. */
 const EXIT_MISSING = 44;
 const EXIT_TOO_LARGE = 45;
+
+/**
+ * Sprites takes an exec's command in the WebSocket URL and refuses a URL over about 8 KiB, so the
+ * command goes at the front of stdin instead, ended by a NUL. `read` stops at the NUL, which leaves
+ * the rest of stdin to the command, and fails without one, so a command cut off part-way never runs.
+ */
+const RUN_STDIN_COMMAND = 'IFS= read -r -d "" && eval -- "$REPLY"';
 
 export interface FlySpritesSandboxBackendOptions {
   /** Fly Sprites API token. Required unless `client` is provided. */
@@ -381,7 +389,7 @@ function createFlySandbox(
       return runCommand(request, signal, running, (output) => {
         assertLive();
         const env = { ...spec.env, ...request.env };
-        const cmd = client.spawn(name, "bash", ["-c", request.command], {
+        const cmd = client.spawn(name, "bash", ["-c", RUN_STDIN_COMMAND], {
           cwd: workdir,
           ...(Object.keys(env).length > 0 && { env }),
         });
@@ -392,7 +400,7 @@ function createFlySandbox(
           output({ type: "stderr", data });
         });
         let killed = false;
-        const done = settleCommand(client, name, cmd, request.stdin, () => killed).then(
+        const done = settleCommand(client, name, cmd, request, () => killed).then(
           (code) => code,
           (error: unknown) => {
             if (killed) return KILLED;
@@ -494,7 +502,7 @@ function createSpriteRef(client: FlySpritesClientLike, name: string): SandboxRef
 }
 
 /**
- * Sends `stdin` (then EOF) once the command's WebSocket is open and settles with its exit code.
+ * Sends `input` for `RUN_STDIN_COMMAND` (then EOF) once the command's WebSocket is open and settles with its exit code.
  * A failure before it opened is `SandboxEndedError` when the Sprite is gone, since nothing ran;
  * a connection that closes without the exit rejects, because the command may still have run.
  */
@@ -502,7 +510,7 @@ function settleCommand(
   client: FlySpritesClientLike,
   name: string,
   cmd: FlySpriteCommandLike,
-  stdin: string | Uint8Array | undefined,
+  input: Pick<ExecRequest, "command" | "stdin"> | undefined,
   killed: () => boolean,
   connectTimeoutMs = EXEC_CONNECT_TIMEOUT_MS,
 ): Promise<number> {
@@ -542,7 +550,8 @@ function settleCommand(
         cmd.kill("SIGTERM");
         return;
       }
-      if (stdin !== undefined) cmd.stdin.end(stdin);
+      if (input) cmd.stdin.write(`${input.command}\0`);
+      if (input?.stdin !== undefined) cmd.stdin.end(input.stdin);
       else cmd.stdin.end();
     });
     // `@fly/sprites` emits 'error' several times on a failed handshake; keep listening so a later

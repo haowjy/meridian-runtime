@@ -175,7 +175,7 @@ class MockSpritesClient implements FlySpritesClientLike {
       emitter.emit("spawn");
     }, 5);
 
-    const script = args[1] ?? "";
+    let script = args[1] ?? "";
     const scriptArgs = args.slice(3);
     const cwd = options.cwd ?? "/";
 
@@ -203,7 +203,13 @@ class MockSpritesClient implements FlySpritesClientLike {
     });
 
     const exitPromise = (async () => {
-      const input = await stdinReady;
+      let input = await stdinReady;
+      if (script.startsWith("IFS= read") && input) {
+        const end = input.indexOf(0);
+        if (end < 0) return 1;
+        script = Buffer.from(input.subarray(0, end)).toString("utf8");
+        input = input.subarray(end + 1);
+      }
       if (!record || record.status === "deleting") return 1;
       try {
         if (script === "true") return 0;
