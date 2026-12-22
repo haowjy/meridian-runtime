@@ -52,6 +52,13 @@ const KILL_GRACE_MS = 2_000;
 const EXIT_MISSING = 44;
 const EXIT_TOO_LARGE = 45;
 
+/**
+ * Sprites takes an exec's command in the WebSocket URL and refuses a URL over about 8 KiB, so the
+ * command goes at the front of stdin instead, ended by a NUL. `read` stops at the NUL, which leaves
+ * the rest of stdin to the command, and fails without one, so a command cut off part-way never runs.
+ */
+const RUN_STDIN_COMMAND = 'IFS= read -r -d "" && eval "$REPLY"';
+
 export interface FlySpritesSandboxBackendOptions {
   /** Fly Sprites API token. Required unless `client` is provided. */
   token?: string;
@@ -381,7 +388,7 @@ function createFlySandbox(
       return runCommand(request, signal, running, (output) => {
         assertLive();
         const env = { ...spec.env, ...request.env };
-        const cmd = client.spawn(name, "bash", ["-c", request.command], {
+        const cmd = client.spawn(name, "bash", ["-c", RUN_STDIN_COMMAND], {
           cwd: workdir,
           ...(Object.keys(env).length > 0 && { env }),
         });
@@ -392,7 +399,11 @@ function createFlySandbox(
           output({ type: "stderr", data });
         });
         let killed = false;
-        const done = settleCommand(client, name, cmd, request.stdin, () => killed).then(
+        const stdin = Buffer.concat([
+          Buffer.from(`${request.command}\0`),
+          Buffer.from(request.stdin ?? ""),
+        ]);
+        const done = settleCommand(client, name, cmd, stdin, () => killed).then(
           (code) => code,
           (error: unknown) => {
             if (killed) return KILLED;
