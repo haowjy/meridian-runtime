@@ -206,6 +206,7 @@ class MockSpritesClient implements FlySpritesClientLike {
       let input = await stdinReady;
       if (script.startsWith("IFS= read") && input) {
         const end = input.indexOf(0);
+        if (end < 0) return 1;
         script = Buffer.from(input.subarray(0, end)).toString("utf8");
         input = input.subarray(end + 1);
       }
