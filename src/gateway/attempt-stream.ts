@@ -10,7 +10,9 @@
  *
  * Retry gate: retry only before committed output (visible text or a tool call)
  * has reached the caller. Reasoning-only attempts are retryable, which is what
- * makes `maxAttempts` real for reasoning-first providers.
+ * makes `maxAttempts` real for reasoning-first providers. An attempt given up for a
+ * retry reports its output and usage in `attempt.discarded`, since the provider may
+ * have charged for it.
  */
 import {
   createModelAttemptSignal,
@@ -137,6 +139,7 @@ function estimatedEventBytes(event: StreamEvent): number {
     case "usage":
       return 128;
     case "error":
+    case "attempt.discarded":
       return 128 + estimatedUnknownBytes(event.result);
     case "end":
       return (
@@ -358,16 +361,7 @@ export async function* streamWithRetry(
     }
 
     if (!failure) return;
-    if (failure.event.retryable && !emittedCommittedOutput && attempt < maxAttempts) {
-      // Exponential backoff: wait before retrying, respecting parent abort.
-      await sleep(
-        Math.min(Math.max(delay, failure.event.retryAfterMs ?? 0), 60_000),
-        request.signal,
-      );
-      delay = Math.min(delay * 2, maxDelay);
-      continue;
-    }
-    yield timeTerminalEvent(
+    const terminal = timeTerminalEvent(
       failure.arrival
         ? { ...failure.arrival, event: failure.event }
         : {
@@ -377,6 +371,20 @@ export async function* streamWithRetry(
             estimatedBytes: 0,
           },
     );
+    if (failure.event.retryable && !emittedCommittedOutput && attempt < maxAttempts) {
+      // Before the wait: a stop during it ends the stream with no further event.
+      if (terminal.type === "error" && terminal.result) {
+        yield { type: "attempt.discarded", result: terminal.result };
+      }
+      // Exponential backoff: wait before retrying, respecting parent abort.
+      await sleep(
+        Math.min(Math.max(delay, failure.event.retryAfterMs ?? 0), 60_000),
+        request.signal,
+      );
+      delay = Math.min(delay * 2, maxDelay);
+      continue;
+    }
+    yield terminal;
     return;
   }
 }

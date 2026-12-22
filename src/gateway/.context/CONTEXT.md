@@ -73,11 +73,10 @@ usage and estimate output tokens from `content`. A timeout aborts the same signa
 error: `attempt-stream.ts` keeps reading until the envelope's `end` (events already buffered
 still reach the caller) and turns it into the timeout error, carrying the adapter's partial
 `result` (with `finishReason: "error"`) when content or provider usage accumulated, so callers keep
-the visible text and settle billing. It relies on every adapter running in the envelope; a timeout
-on a retried attempt drops that attempt's partial. A transport error the envelope catches attaches
+the visible text and settle billing. It relies on every adapter running in the envelope. A transport error the envelope catches attaches
 the same partial `result`.
-A stop before an attempt starts, including one during retry backoff, made no call and ends the
-stream with no events and no response.
+A stop before an attempt starts, including one during retry backoff, made no call for that attempt
+and ends the stream with no `end` or `error`.
 `ProviderConfig.continuousUsageStats` opts an OpenAI-compatible host (such as DeepInfra / vLLM)
 into `stream_options.continuous_usage_stats: true` so every streamed chunk carries cumulative usage.
 Where the routed model is known, `attempt-stream.ts` calls `resolveCall()`
@@ -92,6 +91,12 @@ an entry. `ProviderModel.providerModelId` is the name a provider's API knows a m
 `attempt-stream.ts` is the only retry layer. Provider SDK retries are disabled.
 Retry occurs only before committed text or tool output; reasoning-only
 output is retryable. Backoff honors provider retry hints and is abort-aware.
+A failed attempt that is retried and has a `result` is reported as `attempt.discarded` before the
+backoff. It is its own event, not a list on the terminal result, because a stop during backoff has
+no terminal result, and so that `end` and `error` keep describing only the reply: a host that charges for
+the reply can ignore the event, and one that tracks what providers cost adds each one.
+The gateway never falls back to another provider. A host that does so makes a second `stream()`
+call, and every `result` names the provider and model that produced it.
 Each attempt has an inactivity stall timer and an absolute ceiling timer on one
 derived signal. Every stream event re-arms the stall timer, so a slow model that
 keeps streaming is never killed; the ceiling is a backstop, not the normal end.

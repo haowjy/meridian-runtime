@@ -308,6 +308,8 @@ export type ErrorCode =
  * - "usage" may appear zero, one, or multiple times depending on provider
  *   convention (e.g., Anthropic sends early usage at message_start + final at
  *   message_delta; OpenAI Responses only at response.completed).
+ * - "attempt.discarded" may appear between attempts, before the retry's "start". Its output is
+ *   not part of the reply.
  * - "end" is always last on success; "error" terminates the stream on failure.
  */
 export type StreamEvent =
@@ -322,6 +324,13 @@ export type StreamEvent =
       partIndex?: number;
     }
   | { type: "usage"; usage: Usage }
+  /**
+   * An attempt the gateway gave up to try again, sent when it had streamed output or reported
+   * usage: the provider may charge for it, on top of the call's `end` or `error` result. Its
+   * `result` is metered the same way (`meteringStatus`, `outputUsageIncomplete`). A call can have
+   * several, and one stopped before the retry starts has no `end` or `error` after it.
+   */
+  | { type: "attempt.discarded"; result: GenerateResult }
   | { type: "end"; result: GenerateResult }
   | {
       type: "error";
@@ -398,11 +407,11 @@ export interface GenerateResult {
    * the provider's input/cache counts and estimate output tokens from `content`.
    */
   outputUsageIncomplete?: true;
-  /** Populated by the per-attempt gateway loop on a terminal event with a result. */
+  /** Populated by the per-attempt gateway loop on every event with a result. */
   timing?: ModelCallTiming;
 }
 
-/** Provider-arrival timing for one successful model request attempt. */
+/** Provider-arrival timing for one model request attempt. */
 export interface ModelCallTiming {
   /** Wall-clock start of this attempt, retained even under consumer backpressure. */
   requestStartedAt: string;
