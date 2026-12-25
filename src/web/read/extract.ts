@@ -85,6 +85,8 @@ function articleSource(document: Page): Page {
   for (const heading of source.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
     const box = heading.parentElement;
     if (box?.localName !== "div") continue;
+    // Before the copy below: the box can be the whole page.
+    if ([...box.children].some((child) => child !== heading && !child.matches("a, span"))) continue;
     const beside = box.cloneNode(true) as typeof box;
     beside.querySelector(heading.localName)?.remove();
     for (const link of beside.querySelectorAll("a")) link.remove();
