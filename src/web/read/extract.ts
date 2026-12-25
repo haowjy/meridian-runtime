@@ -15,6 +15,8 @@ const toMarkdown = unified()
   .use(remarkStringify)
   .freeze();
 
+type Page = ReturnType<typeof parseHTML>["document"];
+
 export interface ExtractRequest {
   html: string;
   finalUrl: string;
@@ -59,7 +61,7 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extracted
   const title = document.title.trim() || undefined;
   const body = document.body;
   const wholeLength = body.textContent.trim().length;
-  const article = view === "whole" ? null : new Readability(document.cloneNode(true)).parse();
+  const article = view === "whole" ? null : new Readability(articleSource(document)).parse();
   const mainLength = article?.textContent?.trim().length ?? 0;
   const main = article !== null && mainLength >= Math.max(500, wholeLength / 10);
   const markdown = String(
@@ -72,4 +74,22 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extracted
     readAs: main ? "main" : "whole",
     ...markdownAddresses(markdown, finalUrl),
   };
+}
+
+/**
+ * Readability drops a small box that is mostly links, so a heading that shares one with its "edit"
+ * link or permalink goes with it. Such a heading stands in for its box.
+ */
+function articleSource(document: Page): Page {
+  const source = document.cloneNode(true) as Page;
+  for (const heading of source.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+    const box = heading.parentElement;
+    if (box?.localName !== "div") continue;
+    const beside = box.cloneNode(true) as typeof box;
+    beside.querySelector(heading.localName)?.remove();
+    for (const link of beside.querySelectorAll("a")) link.remove();
+    if (!beside.querySelector(":not(span)") && !/[\p{L}\p{N}]/u.test(beside.textContent ?? ""))
+      box.replaceWith(heading);
+  }
+  return source;
 }
