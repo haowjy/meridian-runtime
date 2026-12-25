@@ -78,7 +78,8 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extracted
 
 /**
  * Readability drops a small box that is mostly links, so a heading that shares one with its "edit"
- * link or permalink goes with it. Such a heading stands in for its box.
+ * link or permalink goes with it. Such a heading gets a box of its own, a copy because Readability
+ * also judges a box by its class and whether it is hidden.
  */
 function articleSource(document: Page): Page {
   const source = document.cloneNode(true) as Page;
@@ -90,8 +91,12 @@ function articleSource(document: Page): Page {
     const beside = box.cloneNode(true) as typeof box;
     beside.querySelector(heading.localName)?.remove();
     for (const link of beside.querySelectorAll("a")) link.remove();
-    if (!beside.querySelector(":not(span)") && !/[\p{L}\p{N}]/u.test(beside.textContent ?? ""))
-      box.replaceWith(heading);
+    if (beside.querySelector(":not(span)") || /[\p{L}\p{N}]/u.test(beside.textContent ?? ""))
+      continue;
+    const own = box.cloneNode(false) as typeof box;
+    if (box.firstElementChild === heading) box.before(own);
+    else box.after(own);
+    own.append(heading);
   }
   return source;
 }
