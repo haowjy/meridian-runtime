@@ -314,10 +314,10 @@ receive the canonical unions unchanged, and a root `allOf` is refused at tool re
 No request sets an output limit: adapters that require an explicit provider field send the model's
 `maxOutputTokens`, and the others leave the provider default.
 
-## Context sizing and compaction math
+## Context sizing
 
-`./gateway` exports pure, Node-free context sizing helpers built over `TokenizerFamily`, `PDF_PAGE_TOKENS`, and `GenerateRequest`:
-
-- `estimateModelJsonTokens`, `estimateModelPartTokens`, `estimateOutputTokens`, and `estimateRequestTokens` (`domain/token-estimate.ts`) estimate request and streamed-output size conservatively by tokenizer family and CJK script, using fixed allowances for images and PDFs and optionally anchoring to the last provider-reported `inputTokens` baseline so only newly appended messages are estimated.
-- `resolveCompactionTrigger` (`domain/compaction-trigger.ts`) computes `warnThresholdTokens`, `compactThresholdTokens`, `hardFitLimitTokens`, and `outputReserveTokens` from a model's `contextWindow`/`maxOutputTokens` and a caller-supplied `CompactionPolicy` (policy numbers stay in each host's catalog).
-- `splitOversizedText` (`helpers/split-oversized-text.ts`) splits a single oversized string under a caller predicate without breaking UTF-16 surrogate pairs, preferring newline boundaries near the end of each chunk.
+`estimateModelJsonTokens`, `estimateModelPartTokens`, `estimateOutputTokens` and
+`estimateRequestTokens` (`domain/token-estimate.ts`) estimate request and streamed-output size
+conservatively by tokenizer family and CJK script, with fixed allowances for images and PDFs. They can
+anchor to the last provider-reported `inputTokens`, so only newly appended messages are estimated.
+When to warn, compact or split is the host's policy, not the gateway's.
