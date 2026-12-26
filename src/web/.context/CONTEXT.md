@@ -10,7 +10,9 @@ a transient failure when the caller hasn't canceled. An attempt list contains on
 calls actually made, in order. The attempt hook sees those same entries. If all
 providers are cooling down when a call starts, the chain probes the one due back first.
 
-The direct reader checks URL policy and public IPs before each hop. The connector validates
+The direct reader checks URL policy and public IPs before each hop; any port is allowed. Page
+requests send only the headers the reader chose: undici's fetch adds `sec-fetch-mode`, which some
+sites (web.archive.org) answer with 429 whatever its value, so a dispatcher interceptor drops it. The connector validates
 DNS answers in the lookup the socket itself uses. It rejects the whole answer if it contains
 a private or special-purpose address. Custom dispatchers must enforce the same DNS
 invariant. Redirects never replay a body or headers outside the request's safe list.
@@ -24,7 +26,12 @@ type. Streamed body limits apply before conversion. Text uses a byte-order mark 
 charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x-user-defined`
 to windows-1252). If no recognised charset is found, the reader uses UTF-8.
 
-Hosted providers are called only for a direct bot check, empty extract, or HTTP 403.
+A site's 429, or 503 with `Retry-After`, is `rate_limited` with the wait it asked for. The reader
+does not wait and retry inside the call: the limits seen in use are daily quotas or per-client
+limits, which a short wait does not lift and a hosted provider's own address may. A 503 without
+`Retry-After` is `unreachable`.
+
+Hosted providers are called only for a direct bot check, empty extract, HTTP 403 or a rate limit.
 Robots refusals, invalid or unreachable addresses, missing pages, unsupported types and
 oversize bodies are terminal. A hosted provider may see the page URL when it is called;
 without fallbacks, the reader does not send the URL to a hosted service.

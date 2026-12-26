@@ -1,5 +1,6 @@
 import type { Dispatcher, Response } from "undici";
 import type { ReadAddressOptions, ReadOutcome } from "../index.js";
+import { retryAfterMs } from "../provider-http.js";
 import {
   PrivateAddressError,
   type PublicFetchPolicy,
@@ -26,12 +27,7 @@ class AddressRefusal extends Error {}
 class RobotsRefusal extends Error {}
 
 export function allowedAddress(url: URL): boolean {
-  return (
-    (url.protocol === "http:" || url.protocol === "https:") &&
-    (!url.port || url.port === "80" || url.port === "443") &&
-    !url.username &&
-    !url.password
-  );
+  return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password;
 }
 
 const policy: PublicFetchPolicy = {
@@ -69,20 +65,30 @@ function filenameFor(url: URL): string | undefined {
 
 type WireOutcome =
   | { kind: "body"; body: Awaited<ReturnType<typeof readMedia>> }
-  | { kind: "not_found" | "bot_check" | "unreachable" | "forbidden" };
+  | { kind: "not_found" | "bot_check" | "unreachable" }
+  | { kind: "refused"; reason: "http" }
+  | { kind: "rate_limited"; retryAfterMs?: number };
 
 async function readResponse(response: Response): Promise<WireOutcome> {
   if (response.status === 404 || response.status === 410) {
     await response.body?.cancel();
     return { kind: "not_found" };
   }
-  if (response.headers.get("cf-mitigated") === "challenge") {
+  if (
+    response.headers.get("cf-mitigated") === "challenge" ||
+    response.headers.get("x-vercel-mitigated") === "challenge"
+  ) {
     await response.body?.cancel();
     return { kind: "bot_check" };
   }
   if (response.status === 403) {
     await response.body?.cancel();
-    return { kind: "forbidden" };
+    return { kind: "refused", reason: "http" };
+  }
+  const retryAfter = response.headers.get("retry-after");
+  if (response.status === 429 || (response.status === 503 && retryAfter !== null)) {
+    await response.body?.cancel();
+    return { kind: "rate_limited", retryAfterMs: retryAfterMs(retryAfter) };
   }
   if (!response.ok) {
     await response.body?.cancel();
@@ -167,9 +173,7 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
         },
       );
       const finalUrl = target.href;
-      if (outcome.kind === "forbidden")
-        return { kind: "refused", reason: "http", finalUrl, attempts };
-      if (outcome.kind !== "body") return { kind: outcome.kind, finalUrl, attempts };
+      if (outcome.kind !== "body") return { ...outcome, finalUrl, attempts };
       const { kind, mediaType, bytes, charset } = outcome.body;
       if (kind === "file")
         return { kind, mediaType, bytes, finalUrl, filename: filenameFor(target), attempts };
