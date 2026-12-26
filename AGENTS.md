@@ -32,7 +32,7 @@ package; each part is a subpath entry with its source in `src/<part>/`:
   ends), Docker, Fly Sprites and unisolated local backends, and the conformance suite with an
   in-memory fake. Read its [AGENTS.md](src/sandbox/AGENTS.md) and
   [.context](src/sandbox/.context/CONTEXT.md) before changing it.
-- `src/web` (`./web`, `./web/chain`, `./web/public-fetch`, `./web/search`, `./web/read`,
+- `src/web` (`./web`, `./web/public-fetch`, `./web/search`, `./web/read`,
   `./web/testing`): provider-swappable search, public HTTP page reading and hosted fallbacks.
   Read its [AGENTS.md](src/web/AGENTS.md) and [.context](src/web/.context/CONTEXT.md) before changing it.
 

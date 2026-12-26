@@ -21,13 +21,14 @@ function chain(
 
 describe("fallback chain", () => {
   it("returns empty results from the first provider as a success", async () => {
-    const search = chain(async () => []).search;
+    const reported: ProviderAttempt[] = [];
+    const { search } = chain(async () => [], { onAttempt: (attempt) => reported.push(attempt) });
     expect(await search({ query: "test" })).toMatchObject({
       kind: "found",
       provider: "first",
       results: [],
-      attempts: [{ provider: "first", outcome: "success" }],
     });
+    expect(reported).toMatchObject([{ provider: "first", outcome: "success" }]);
   });
 
   it.each([
@@ -47,40 +48,38 @@ describe("fallback chain", () => {
         { now: () => time, onAttempt: (attempt) => reported.push(attempt) },
       );
 
-      const first = await search({ query: "test" });
-      expect(first).toMatchObject({
+      expect(await search({ query: "test" })).toMatchObject({
         kind: "found",
         provider: "second",
         results: [result],
-        attempts: [
-          { provider: "first", errorKind: kind },
-          { provider: "second", outcome: "success" },
-        ],
       });
-      expect(reported).toEqual(first.attempts);
+      expect(reported.splice(0)).toMatchObject([
+        { provider: "first", errorKind: kind },
+        { provider: "second", outcome: "success" },
+      ]);
       time = until - 1;
-      expect((await search({ query: "test" })).attempts.map(({ provider }) => provider)).toEqual([
-        "second",
-      ]);
+      await search({ query: "test" });
+      expect(reported.splice(0).map(({ provider }) => provider)).toEqual(["second"]);
       time = until;
-      expect((await search({ query: "test" })).attempts.map(({ provider }) => provider)).toEqual([
-        "first",
-        "second",
-      ]);
+      await search({ query: "test" });
+      expect(reported.map(({ provider }) => provider)).toEqual(["first", "second"]);
     },
   );
 
   it("only cools down after three consecutive transient failures", async () => {
     let kind: WebProviderErrorKind = "transient";
     let time = 0;
+    const reported: string[] = [];
     const { search } = chain(
       async () => {
         throw new WebProviderError(kind, "primary failed");
       },
-      { now: () => time },
+      { now: () => time, onAttempt: ({ provider }) => reported.push(provider) },
     );
-    const providers = async () =>
-      (await search({ query: "test" })).attempts.map((attempt) => attempt.provider);
+    const providers = async () => {
+      await search({ query: "test" });
+      return reported.splice(0);
+    };
     expect(await providers()).toEqual(["first", "second"]);
     expect(await providers()).toEqual(["first", "second"]);
     kind = "bad_request";
@@ -101,39 +100,48 @@ describe("fallback chain", () => {
     const call = async () => {
       throw new WebProviderError("transient", "failure");
     };
-    expect(await runFallbackChain(providers, call, { cooldowns })).toMatchObject({
-      kind: "unavailable",
-      attempts: [{ provider: "second", errorKind: "transient" }],
-    });
+    const reported: ProviderAttempt[] = [];
+    expect(
+      await runFallbackChain(providers, call, {
+        cooldowns,
+        onAttempt: (attempt) => reported.push(attempt),
+      }),
+    ).toMatchObject({ kind: "unavailable" });
+    expect(reported).toMatchObject([{ provider: "second", errorKind: "transient" }]);
   });
 
   it("falls back when a provider aborts without the caller canceling", async () => {
-    const { search } = chain(async () => {
-      throw new DOMException("Provider aborted its own request", "AbortError");
-    });
+    const reported: ProviderAttempt[] = [];
+    const { search } = chain(
+      async () => {
+        throw new DOMException("Provider aborted its own request", "AbortError");
+      },
+      { onAttempt: (attempt) => reported.push(attempt) },
+    );
     expect(await search({ query: "test" }, new AbortController().signal)).toMatchObject({
       kind: "found",
       provider: "second",
       results: [result],
-      attempts: [
-        { provider: "first", outcome: "error", errorKind: "transient" },
-        { provider: "second", outcome: "success" },
-      ],
     });
+    expect(reported).toMatchObject([
+      { provider: "first", outcome: "error", errorKind: "transient" },
+      { provider: "second", outcome: "success" },
+    ]);
   });
 
   it("stops for an already aborted signal and interrupts an in-flight provider", async () => {
     const controller = new AbortController();
-    const { search } = chain(async () => new Promise(() => {}));
+    const reported: ProviderAttempt[] = [];
+    const { search } = chain(async () => new Promise(() => {}), {
+      onAttempt: (attempt) => reported.push(attempt),
+    });
     const started = search({ query: "test" }, controller.signal);
     controller.abort();
-    expect(await started).toMatchObject({
-      kind: "unavailable",
-      attempts: [{ provider: "first", errorKind: "aborted" }],
-    });
+    expect(await started).toMatchObject({ kind: "unavailable" });
+    expect(reported.splice(0)).toMatchObject([{ provider: "first", errorKind: "aborted" }]);
     expect(await search({ query: "test" }, controller.signal)).toMatchObject({
       kind: "unavailable",
-      attempts: [],
     });
+    expect(reported).toEqual([]);
   });
 });

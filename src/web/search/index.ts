@@ -24,9 +24,9 @@ export function createSearchChain(providers: readonly SearchProvider[], opts: Ch
           signal,
         },
       );
-      if (outcome.kind === "unavailable") return outcome;
-      const { kind, value: results, provider, attempts } = outcome;
-      return { kind, results, provider, attempts };
+      if (outcome.kind !== "found") return { kind: "unavailable", message: outcome.message };
+      const { kind, value: results, provider } = outcome;
+      return { kind, results, provider };
     },
   };
 }

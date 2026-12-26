@@ -1,5 +1,6 @@
 import { MockAgent } from "undici";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import type { ProviderAttempt } from "./index.js";
 import {
   createExaContentsProvider,
   createParallelExtractProvider,
@@ -150,7 +151,6 @@ it.each([
       mediaType,
       filename: "asset",
       bytes: new Uint8Array(bytes),
-      attempts: [],
     });
   },
 );
@@ -172,10 +172,9 @@ it("keeps SVG, missing content and oversize bodies out of fallbacks", async () =
   expect(await reader.read(`${origin}/vector`)).toMatchObject({
     kind: "unsupported",
     mediaType: "image/svg+xml",
-    attempts: [],
   });
-  expect(await reader.read(`${origin}/gone`)).toMatchObject({ kind: "not_found", attempts: [] });
-  expect(await reader.read(`${origin}/large`)).toMatchObject({ kind: "too_large", attempts: [] });
+  expect(await reader.read(`${origin}/gone`)).toMatchObject({ kind: "not_found" });
+  expect(await reader.read(`${origin}/large`)).toMatchObject({ kind: "too_large" });
 });
 
 it("honors specific robots groups and longest Allow rules; caches them by origin", async () => {
@@ -205,7 +204,6 @@ it("honors specific robots groups and longest Allow rules; caches them by origin
   expect(await reader.read(`${origin}/private`)).toMatchObject({
     kind: "refused",
     reason: "robots",
-    attempts: [],
   });
   expect(await reader.read(`${origin}/private/public`)).toMatchObject({ kind: "page" });
   expect(await reader.read(`${origin}/article/a.pdf`)).toMatchObject({
@@ -252,7 +250,6 @@ it("reads any public port and reports a rate limit with the wait the site asked 
     kind: "rate_limited",
     retryAfterMs: 30_000,
     finalUrl: `${site}/busy`,
-    attempts: [],
   });
   expect(await reader.read(`${site}/down`)).toMatchObject({
     kind: "rate_limited",
@@ -300,7 +297,6 @@ it.each(["header", "markers", "shell", "forbidden", "rate limit"])(
       readAs: "rendered",
       provider: "fake-fetch",
       finalUrl: `${origin}/path/page`,
-      attempts: [{ provider: "fake-fetch", outcome: "success" }],
     });
   },
 );
@@ -336,17 +332,23 @@ it("does not cool TinyFetch down for per-URL errors, but does for its HTTP 429",
       });
     },
   });
+  let attempts: ProviderAttempt[] = [];
   const reader = createWebReader({
     dispatcher,
     honorRobotsTxt: false,
     fallbacks: [tiny, exa],
     now: () => 0,
+    onAttempt: (attempt) => attempts.push(attempt),
   });
   for (let call = 0; call < 4; call++) html("/page", "", 403);
-  const results = [];
-  for (let call = 0; call < 4; call++) results.push(await reader.read(`${origin}/page`));
+  const reported = [];
+  for (let call = 0; call < 4; call++) {
+    expect(await reader.read(`${origin}/page`)).toMatchObject({ kind: "page", provider: "exa" });
+    reported.push(attempts);
+    attempts = [];
+  }
   expect(
-    results.map(({ attempts }) =>
+    reported.map((attempts) =>
       attempts.map(({ provider, outcome, errorKind, message }) => [
         provider,
         outcome,
@@ -355,20 +357,19 @@ it("does not cool TinyFetch down for per-URL errors, but does for its HTTP 429",
     ),
   ).toEqual([
     [
-      ["tinyfetch", "page_failure", "bot_check"],
+      ["tinyfish", "page_failure", "bot_check"],
       ["exa", "success", undefined],
     ],
     [
-      ["tinyfetch", "page_failure", "unreachable"],
+      ["tinyfish", "page_failure", "unreachable"],
       ["exa", "success", undefined],
     ],
     [
-      ["tinyfetch", "error", "rate_limited"],
+      ["tinyfish", "error", "rate_limited"],
       ["exa", "success", undefined],
     ],
     [["exa", "success", undefined]],
   ]);
-  expect(results.every((result) => result.kind === "page" && result.provider === "exa")).toBe(true);
 });
 
 it("maps Parallel Extract Markdown excerpts", async () => {

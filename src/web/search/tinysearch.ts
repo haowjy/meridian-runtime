@@ -41,7 +41,7 @@ export function createTinySearchProvider(options: TinySearchProviderOptions): Se
   });
   const domainType = options.domainType ?? "web";
   return {
-    id: "tinysearch",
+    id: "tinyfish",
     async search({ query, site, recency, count }, signal) {
       const url = client.url("/");
       url.searchParams.set("query", query);

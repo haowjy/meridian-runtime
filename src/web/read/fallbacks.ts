@@ -67,7 +67,7 @@ export function createTinyFetchProvider(options: FetchProviderOptions): FetchFal
     "X-API-Key": options.apiKey,
   });
   return {
-    id: "tinyfetch",
+    id: "tinyfish",
     fetchPage(url, _options, signal) {
       return client.json(
         client.url("/"),
