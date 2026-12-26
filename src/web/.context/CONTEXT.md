@@ -17,18 +17,33 @@ reports as `unreachable`. undici's fetch adds `sec-fetch-mode`, which some sites
 other headers undici adds (`accept-language`, `accept-encoding`) stay. The connector validates
 DNS answers in the lookup the socket itself uses. It rejects the whole answer if it contains
 a private or special-purpose address, or one of this machine's own addresses: a public address
-of the machine itself reaches services bound to every interface, past any outside firewall. Custom dispatchers must enforce the same DNS
-invariant. Redirects never replay a body or headers outside the request's safe list.
+of the machine itself reaches services bound to every interface, past any outside firewall.
+Custom dispatchers must enforce the same DNS invariant. Redirects never replay a body or headers
+outside the request's safe list.
 
 Direct requests check robots rules per origin, including redirected destinations. A bounded
 24-hour cache shares each origin's rules and fails open when they cannot be read. Then each
 hop enters a per-host FIFO queue. The fetch timeout starts after admission and covers
 the response body. The slot is released before HTML work, which runs in a separate worker with
 its own deadline: the bot-check markers, then extraction. The markers' regex can take seconds on a
-broken page, so it must not run on the main thread; a page out of time is `no_text`. PDF and raster signatures take precedence over the declared
-type. Streamed body limits apply before conversion. Text uses a byte-order mark first, then a recognised `Content-Type` charset, then an HTML
-charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x-user-defined`
-to windows-1252). If no recognised charset is found, the reader uses UTF-8.
+broken page, so it must not run on the main thread; a page out of time is `no_text`. PDF and
+raster signatures take precedence over the declared type. Streamed body limits apply before
+conversion. Text uses a byte-order mark first, then a recognised `Content-Type` charset, then an
+HTML charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x-user-defined` to
+windows-1252). If no recognised charset is found, the reader uses UTF-8.
+
+Extraction parses HTML as a browser does (parse5), so a page that leaves out `<body>` or `<html>`,
+as HTML allows, still has a body; linkedom alone keeps the tags as written. The worker's memory
+limit (128 MB) bounds what a page can cost the host, so extraction keeps one page in memory at a
+time: Readability gets the page itself, not a copy, and a page it doesn't read as main is parsed
+again for the whole read. Markdown is built from the DOM and its links from the Markdown tree,
+with no HTML or Markdown string parsed twice. That fits a 4 MB book (War and Peace) in about a
+second; a 7 MB page (Gutenberg's complete Shakespeare) runs out of memory and is `no_text`.
+
+Before Readability, `<font>` is unwrapped (Readability makes it a `<span>`, which runs a page
+wrapped in one into a single paragraph), and a table without a header whose cells hold blocks is
+layout and becomes its cells in order, because a Markdown table cell can't hold a block. A table
+with a header stays a table: Wikipedia's data tables hold lists and boxes in their cells.
 
 A site's 429, or 503 with `Retry-After`, is `rate_limited` with the wait it asked for. The reader
 does not wait and retry inside the call: the limits seen in use are daily quotas or per-client

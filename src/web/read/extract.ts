@@ -1,21 +1,19 @@
 import { Readability } from "@mozilla/readability";
+import type { Element as HastElement } from "hast";
+import { fromDom } from "hast-util-from-dom";
 import { parseHTML } from "linkedom";
-import rehypeParse from "rehype-parse";
+import { parse, serialize } from "parse5";
 import rehypeRemark from "rehype-remark";
 import remarkGfm from "remark-gfm";
 import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 import type { ReadAddressOptions } from "../index.js";
-import { markdownAddresses, webAddress } from "./markdown.js";
+import { treeAddresses, webAddress } from "./markdown.js";
 
-const toMarkdown = unified()
-  .use(rehypeParse, { fragment: true })
-  .use(rehypeRemark)
-  .use(remarkGfm)
-  .use(remarkStringify)
-  .freeze();
+const toMarkdown = unified().use(rehypeRemark).use(remarkGfm).use(remarkStringify).freeze();
 
 type Page = ReturnType<typeof parseHTML>["document"];
+type Element = ReturnType<Page["createElement"]>;
 
 export interface ExtractRequest {
   html: string;
@@ -42,11 +40,34 @@ function isChallenge(html: string): boolean {
 
 export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extraction {
   if (isChallenge(html)) return "bot_check";
-  let { document } = parseHTML(html);
-  if (document.documentElement?.localName !== "html") {
-    ({ document } = parseHTML(`<html><head></head><body>${html}</body></html>`));
-  }
+  let document = readPage(html, finalUrl);
+  const title = document.title.trim() || undefined;
+  const wholeLength = document.body.textContent.trim().length;
+  const article =
+    view === "whole"
+      ? null
+      : new Readability(articleSource(document), { serializer: (box) => box }).parse();
+  const mainLength = article?.textContent?.trim().length ?? 0;
+  const main = mainLength >= Math.max(500, wholeLength / 10) ? article?.content : undefined;
+  // Readability takes the page apart as it reads it. Parsing again, instead of giving it a copy,
+  // keeps one page in memory at a time, which is what lets a long page fit the worker's limit.
+  if (article && !main) document = readPage(html, finalUrl);
+  const box = (main ?? document.body) as unknown as Parameters<typeof fromDom>[0];
+  const tree = toMarkdown.runSync({ type: "root", children: [fromDom(box) as HastElement] });
+  const markdown = toMarkdown.stringify(tree).trim();
+  if (!markdown) return "no_text";
+  return {
+    markdown,
+    title: main ? article?.title || title : title,
+    readAs: main ? "main" : "whole",
+    ...treeAddresses(tree, finalUrl),
+  };
+}
 
+function readPage(html: string, finalUrl: string): Page {
+  // linkedom keeps the tags as written, so a page that leaves out `<body>` or `<html>`, as HTML
+  // allows, would have an empty body. parse5 adds them as a browser does.
+  const { document } = parseHTML(serialize(parse(html)));
   for (const element of document.querySelectorAll("script, style, template, noscript, base, svg")) {
     element.remove();
   }
@@ -56,6 +77,11 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extractio
     discard.push(comment);
   }
   for (const comment of discard) comment.parentNode?.removeChild(comment);
+  // Old pages wrap the whole page in `<font>`. Readability makes it a `<span>` and the page one
+  // paragraph, run together; it only sets the typeface, so its text stands without it.
+  for (const font of document.querySelectorAll("font")) font.replaceWith(...font.childNodes);
+  // Inner tables first, so an outer table sees what its cells hold once they are read as text.
+  for (const table of [...document.querySelectorAll("table")].reverse()) unwrapLayout(table);
 
   for (const [tag, attribute] of [
     ["a", "href"],
@@ -67,23 +93,39 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extractio
       else element.removeAttribute(attribute);
     }
   }
+  return document;
+}
 
-  const title = document.title.trim() || undefined;
-  const body = document.body;
-  const wholeLength = body.textContent.trim().length;
-  const article = view === "whole" ? null : new Readability(articleSource(document)).parse();
-  const mainLength = article?.textContent?.trim().length ?? 0;
-  const main = article !== null && mainLength >= Math.max(500, wholeLength / 10);
-  const markdown = String(
-    toMarkdown.processSync(main ? (article.content ?? "") : body.innerHTML),
-  ).trim();
-  if (!markdown) return "no_text";
-  return {
-    markdown,
-    title: main ? article.title || title : title,
-    readAs: main ? "main" : "whole",
-    ...markdownAddresses(markdown, finalUrl),
-  };
+/**
+ * Old hand-written sites lay a page out with tables, and a Markdown table cell can't hold a
+ * paragraph or a heading: such a page read as one table row, or Readability kept one cell of it. A
+ * table without a header whose cells hold blocks is layout, so it reads as its cells in order. A
+ * table with a header is data and stays a table, whatever its cells hold.
+ */
+function unwrapLayout(table: Element) {
+  const cells = [];
+  for (const part of table.children) {
+    if (part.localName === "caption" || part.localName === "thead") return;
+    const rows = part.localName === "tr" ? [part] : [...part.children];
+    for (const row of rows) {
+      for (const cell of row.children) {
+        if (cell.localName === "th") return;
+        cells.push(cell);
+      }
+    }
+  }
+  if (
+    !cells.some((cell) =>
+      cell.querySelector("h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, pre, table"),
+    )
+  )
+    return;
+  for (const cell of cells) {
+    const box = table.ownerDocument.createElement("div");
+    box.append(...cell.childNodes);
+    table.before(box);
+  }
+  table.remove();
 }
 
 /**
@@ -92,12 +134,15 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extractio
  * also judges a box by its class and whether it is hidden.
  */
 function articleSource(document: Page): Page {
-  const source = document.cloneNode(true) as Page;
-  for (const heading of source.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+  for (const heading of document.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
     const box = heading.parentElement;
     if (box?.localName !== "div") continue;
-    // Before the copy below: the box can be the whole page.
-    if ([...box.children].some((child) => child !== heading && !child.matches("a, span"))) continue;
+    // Before the copy below, and stopping at the first other child: the box can be the whole page,
+    // and linkedom walks all of a box to list its children.
+    let other = box.firstElementChild;
+    while (other && (other === heading || other.matches("a, span")))
+      other = other.nextElementSibling;
+    if (other) continue;
     const beside = box.cloneNode(true) as typeof box;
     beside.querySelector(heading.localName)?.remove();
     for (const link of beside.querySelectorAll("a")) link.remove();
@@ -108,5 +153,5 @@ function articleSource(document: Page): Page {
     else box.after(own);
     own.append(heading);
   }
-  return source;
+  return document;
 }
