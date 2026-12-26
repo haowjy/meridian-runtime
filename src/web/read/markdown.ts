@@ -1,3 +1,4 @@
+import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -19,7 +20,10 @@ export function webAddress(address: string, base: string): string | undefined {
 }
 
 export function markdownAddresses(markdown: string, finalUrl: string) {
-  const tree = parser.parse(markdown);
+  return treeAddresses(parser.parse(markdown), finalUrl);
+}
+
+export function treeAddresses(tree: Root, finalUrl: string) {
   const links = new Set<string>();
   const imageUrls = new Set<string>();
   const definitions = new Map<string, string>();

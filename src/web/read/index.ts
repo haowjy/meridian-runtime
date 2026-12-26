@@ -22,7 +22,6 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
   const direct = createDirectReader(opts, opts.now ?? Date.now);
   const cooldowns = new CooldownTracker(opts.now);
   const fallbacks = opts.fallbacks ?? [];
-  const extractTimeout = opts.extractionTimeoutMs ?? 3_000;
 
   return {
     async read(address, options = {}, signal) {
@@ -54,7 +53,7 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
             if (Buffer.byteLength(result.html) > TEXT_LIMIT) return "too_large" as const;
             const page = await extractInWorker(
               { html: result.html, finalUrl, view: options.view },
-              extractTimeout,
+              opts.extractionTimeoutMs,
               signal,
             );
             return typeof page === "string"

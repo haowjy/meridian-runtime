@@ -17,18 +17,43 @@ reports as `unreachable`. undici's fetch adds `sec-fetch-mode`, which some sites
 other headers undici adds (`accept-language`, `accept-encoding`) stay. The connector validates
 DNS answers in the lookup the socket itself uses. It rejects the whole answer if it contains
 a private or special-purpose address, or one of this machine's own addresses: a public address
-of the machine itself reaches services bound to every interface, past any outside firewall. Custom dispatchers must enforce the same DNS
-invariant. Redirects never replay a body or headers outside the request's safe list.
+of the machine itself reaches services bound to every interface, past any outside firewall.
+Custom dispatchers must enforce the same DNS invariant. Redirects never replay a body or headers
+outside the request's safe list.
 
 Direct requests check robots rules per origin, including redirected destinations. A bounded
 24-hour cache shares each origin's rules and fails open when they cannot be read. Then each
 hop enters a per-host FIFO queue. The fetch timeout starts after admission and covers
 the response body. The slot is released before HTML work, which runs in a separate worker with
 its own deadline: the bot-check markers, then extraction. The markers' regex can take seconds on a
-broken page, so it must not run on the main thread; a page out of time is `no_text`. PDF and raster signatures take precedence over the declared
-type. Streamed body limits apply before conversion. Text uses a byte-order mark first, then a recognised `Content-Type` charset, then an HTML
-charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x-user-defined`
-to windows-1252). If no recognised charset is found, the reader uses UTF-8.
+broken page, so it must not run on the main thread; a page out of time is `no_text`. PDF and
+raster signatures take precedence over the declared type. Streamed body limits apply before
+conversion. Text uses a byte-order mark first, then a recognised `Content-Type` charset, then an
+HTML charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x-user-defined` to
+windows-1252). If no recognised charset is found, the reader uses UTF-8.
+
+Extraction parses HTML as a browser does (parse5), so a page that leaves out `<body>` or `<html>`,
+as HTML allows, still has a body; linkedom alone keeps the tags as written. The worker's 128 MB
+limits its heap, not all a read costs the host: the page and result strings and the worker itself
+come on top, and a hostile page added about 320 MB to the process. To fit long pages under that
+limit, extraction keeps one page in memory at a time: Readability gets the page itself, not a copy,
+and a page it doesn't read as main is parsed again for the whole read. Markdown is built from the
+DOM and its links from the Markdown tree, with no HTML or Markdown string parsed twice. A 4 MB book
+(War and Peace) fits in about a second of CPU on a fast machine; a 7 MB page (Gutenberg's complete
+Shakespeare) runs out of memory and is `no_text`. The deadline defaults to 10 s because the memory
+limit makes waiting the only cost of a long page, and production runs on a small shared CPU: even on
+a fast laptop, four War and Peace reads at once each took longer than 3 s.
+
+Main is Readability's box when it holds a tenth of the page and either a third of it or 20,000
+characters. An index page's main box is often its introduction without the list, which is what
+the reader came for; a long article under a longer comment section still reads as the article.
+
+Before Readability, `<font>` is unwrapped (Readability makes it a `<span>`, which runs a page
+wrapped in one into a single paragraph), and a table without a header is layout when a cell holds
+a heading, list, quote, `pre`, nested table or more than one paragraph: it becomes its cells in
+order, because a Markdown cell can't hold those. One paragraph fits a cell, and Google Docs and
+Word put each cell's text in one. A table with a header stays a table: Wikipedia's data tables
+hold lists and boxes in their cells.
 
 A site's 429, or 503 with `Retry-After`, is `rate_limited` with the wait it asked for. The reader
 does not wait and retry inside the call: the limits seen in use are daily quotas or per-client
