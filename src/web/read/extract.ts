@@ -48,9 +48,10 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extractio
       ? null
       : new Readability(articleSource(document), { serializer: (box) => box }).parse();
   const mainLength = article?.textContent?.trim().length ?? 0;
-  // A main box much shorter than the page is often an index's introduction without its list, so it
-  // must hold a third of the page, unless it is a long article under longer comments.
-  const enough = Math.max(500, wholeLength / 10, Math.min(wholeLength / 3, 20_000));
+  // A main box much shorter than the page is an article among menus, promos and comments, or an
+  // index's introduction without its list. Its size and what surrounds it look the same in both,
+  // but an article states when it was published.
+  const enough = article?.publishedTime ? 500 : Math.max(500, wholeLength / 3);
   const main = mainLength >= enough ? article?.content : undefined;
   // Readability takes the page apart as it reads it. Parsing again, instead of giving it a copy,
   // keeps one page in memory at a time, which is what lets a long page fit the worker's limit.
@@ -72,7 +73,9 @@ function readPage(html: string, finalUrl: string): Page {
   // allows, would have an empty body. parse5 adds them as a browser does.
   const { document } = parseHTML(serialize(parse(html)));
   for (const element of document.querySelectorAll("script, style, template, noscript, base, svg")) {
-    element.remove();
+    // Readability reads the title and date from JSON-LD. In the head it isn't counted as page text.
+    if (element.getAttribute("type") === "application/ld+json") document.head.append(element);
+    else element.remove();
   }
   const comments = document.createTreeWalker(document, 128);
   const discard = [];
