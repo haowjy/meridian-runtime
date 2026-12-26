@@ -38,12 +38,6 @@ const policy: PublicFetchPolicy = {
   redirectRefusal: () => new AddressRefusal(),
 };
 
-function isChallenge(html: string): boolean {
-  return /(?:<title>\s*Just a moment[.!…\s]*<\/title>|\b(?:window\.)?_cf_chl_opt\s*=|<script[^>]+\/cdn-cgi\/challenge-platform\/|<(?:script|iframe)[^>]+captcha-delivery\.com\/)/i.test(
-    html,
-  );
-}
-
 function isPrivateError(error: unknown): boolean {
   for (let current = error; current instanceof Error; current = current.cause) {
     if (current instanceof PrivateAddressError) return true;
@@ -181,15 +175,14 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
 
       const text = decodeText(bytes, charset);
       if (kind === "html") {
-        if (isChallenge(text)) return { kind: "bot_check", finalUrl, attempts };
         const page = await extractInWorker(
           { html: text, finalUrl, view: options.view },
           extractTimeout,
           signal,
         );
-        return page
-          ? { kind: "page", ...page, finalUrl, attempts }
-          : { kind: "no_text", finalUrl, attempts };
+        return typeof page === "string"
+          ? { kind: page, finalUrl, attempts }
+          : { kind: "page", ...page, finalUrl, attempts };
       }
       if (!text.trim()) return { kind: "no_text", finalUrl, attempts };
       return {

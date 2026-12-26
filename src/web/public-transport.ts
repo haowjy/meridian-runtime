@@ -1,5 +1,6 @@
 import { lookup as dnsLookup, type LookupAddress, type LookupOptions } from "node:dns";
 import { BlockList, isIP } from "node:net";
+import { networkInterfaces } from "node:os";
 import {
   Agent,
   buildConnector,
@@ -39,11 +40,30 @@ ipv6Special("2001:db8::", 32);
 ipv6Special("2002::", 16);
 ipv6Special("3fff::", 20);
 
+/**
+ * A public address can still be this machine's own, which reaches services bound to every
+ * interface from inside, past any outside firewall. Interfaces change, so they are read per call.
+ */
+function isOwnAddress(address: string, family: "ipv4" | "ipv6"): boolean {
+  const own = new BlockList();
+  for (const entries of Object.values(networkInterfaces())) {
+    for (const entry of entries ?? []) {
+      const entryFamily = entry.family === "IPv4" ? "ipv4" : "ipv6";
+      if (entryFamily === family) own.addAddress(entry.address.split("%")[0], family);
+    }
+  }
+  return own.check(address, family);
+}
+
 export function isPublicAddress(address: string): boolean {
   const family = isIP(address);
-  if (family === 4) return !IPV4_SPECIAL.check(address, "ipv4");
+  if (family === 4) return !IPV4_SPECIAL.check(address, "ipv4") && !isOwnAddress(address, "ipv4");
   if (family === 6 && !address.includes("%")) {
-    return IPV6_GLOBAL.check(address, "ipv6") && !IPV6_SPECIAL.check(address, "ipv6");
+    return (
+      IPV6_GLOBAL.check(address, "ipv6") &&
+      !IPV6_SPECIAL.check(address, "ipv6") &&
+      !isOwnAddress(address, "ipv6")
+    );
   }
   return false;
 }
@@ -124,8 +144,7 @@ const defaultDispatcher = createPublicDispatcher();
 
 /**
  * undici's fetch adds `sec-fetch-mode: cors` as a browser script would. Some sites
- * (web.archive.org) answer every request that carries it with 429, so a page request sends only
- * the headers its caller chose.
+ * (web.archive.org) answer every request that carries it with 429, so page requests drop it.
  */
 const withoutFetchMetadata: Dispatcher.DispatcherComposeInterceptor =
   (dispatch) => (options, handler) => {

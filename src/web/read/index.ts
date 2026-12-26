@@ -57,9 +57,9 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
               extractTimeout,
               signal,
             );
-            return page
-              ? { ...page, title: result.title ?? page.title, finalUrl }
-              : ("no_text" as const);
+            return typeof page === "string"
+              ? page
+              : { ...page, title: result.title ?? page.title, finalUrl };
           }
           if (Buffer.byteLength(result.markdown) > TEXT_LIMIT) return "too_large" as const;
           if (!result.markdown.trim()) return "no_text" as const;
