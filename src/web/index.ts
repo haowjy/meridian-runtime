@@ -55,8 +55,6 @@ export type ReadOutcome = { attempts: ProviderAttempt[] } & (
       title?: string;
       finalUrl: string;
       readAs: "site_markdown" | "plain_text" | "main" | "whole" | "rendered";
-      links: string[];
-      imageUrls: string[];
       provider?: string;
     }
   | { kind: "file"; bytes: Uint8Array; mediaType: string; finalUrl: string; filename?: string }

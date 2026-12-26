@@ -48,8 +48,6 @@ it("keeps headings and GFM tables, resolves links and images, and omits comments
     readAs: "whole",
     title: "Dispatch",
     finalUrl: `${origin}/news/story`,
-    links: [`${origin}/source`],
-    imageUrls: ["https://cdn.example.org/cat.png"],
     markdown: expect.stringContaining("# The Story"),
   });
   if (result.kind !== "page") throw new Error("Expected a page");
@@ -109,7 +107,7 @@ it("prefers the main article when it has enough text and supports a whole-page v
   });
 });
 
-it("negotiates and passes through site Markdown, including reference links and autolinks", async () => {
+it("negotiates and passes through site Markdown", async () => {
   const markdown = "# Title\n\n[Source][s]\n\nhttps://example.net\n\n[s]: /source\n";
   dispatcher
     .get(origin)
@@ -127,7 +125,6 @@ it("negotiates and passes through site Markdown, including reference links and a
     kind: "page",
     readAs: "site_markdown",
     markdown,
-    links: [`${origin}/source`, "https://example.net/"],
   });
 });
 
@@ -264,7 +261,7 @@ it.each(["header", "markers", "shell", "forbidden"])(
       fallbacks: [
         createFakeFetchFallback(async () => ({
           kind: "page",
-          markdown: "[Reference](./ref) ![Photo](/pic.png)",
+          markdown: "Hosted text",
           finalUrl: `${origin}/path/page`,
         })),
       ],
@@ -274,8 +271,6 @@ it.each(["header", "markers", "shell", "forbidden"])(
       readAs: "rendered",
       provider: "fake-fetch",
       finalUrl: `${origin}/path/page`,
-      links: [`${origin}/path/ref`],
-      imageUrls: [`${origin}/pic.png`],
       attempts: [{ provider: "fake-fetch", outcome: "success" }],
     });
   },
