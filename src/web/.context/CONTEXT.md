@@ -33,17 +33,27 @@ HTML charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x
 windows-1252). If no recognised charset is found, the reader uses UTF-8.
 
 Extraction parses HTML as a browser does (parse5), so a page that leaves out `<body>` or `<html>`,
-as HTML allows, still has a body; linkedom alone keeps the tags as written. The worker's memory
-limit (128 MB) bounds what a page can cost the host, so extraction keeps one page in memory at a
-time: Readability gets the page itself, not a copy, and a page it doesn't read as main is parsed
-again for the whole read. Markdown is built from the DOM and its links from the Markdown tree,
-with no HTML or Markdown string parsed twice. That fits a 4 MB book (War and Peace) in about a
-second; a 7 MB page (Gutenberg's complete Shakespeare) runs out of memory and is `no_text`.
+as HTML allows, still has a body; linkedom alone keeps the tags as written. The worker's 128 MB
+limits its heap, not all a read costs the host: the page and result strings and the worker itself
+come on top, and a hostile page added about 320 MB to the process. To fit long pages under that
+limit, extraction keeps one page in memory at a time: Readability gets the page itself, not a copy,
+and a page it doesn't read as main is parsed again for the whole read. Markdown is built from the
+DOM and its links from the Markdown tree, with no HTML or Markdown string parsed twice. A 4 MB book
+(War and Peace) fits in about a second of CPU on a fast machine; a 7 MB page (Gutenberg's complete
+Shakespeare) runs out of memory and is `no_text`. The deadline defaults to 10 s because the memory
+limit makes waiting the only cost of a long page, and production runs on a small shared CPU: even on
+a fast laptop, four War and Peace reads at once each took longer than 3 s.
+
+Main is Readability's box when it holds a tenth of the page and either a third of it or 20,000
+characters. An index page's main box is often its introduction without the list, which is what
+the reader came for; a long article under a longer comment section still reads as the article.
 
 Before Readability, `<font>` is unwrapped (Readability makes it a `<span>`, which runs a page
-wrapped in one into a single paragraph), and a table without a header whose cells hold blocks is
-layout and becomes its cells in order, because a Markdown table cell can't hold a block. A table
-with a header stays a table: Wikipedia's data tables hold lists and boxes in their cells.
+wrapped in one into a single paragraph), and a table without a header is layout when a cell holds
+a heading, list, quote, `pre`, nested table or more than one paragraph: it becomes its cells in
+order, because a Markdown cell can't hold those. One paragraph fits a cell, and Google Docs and
+Word put each cell's text in one. A table with a header stays a table: Wikipedia's data tables
+hold lists and boxes in their cells.
 
 A site's 429, or 503 with `Retry-After`, is `rate_limited` with the wait it asked for. The reader
 does not wait and retry inside the call: the limits seen in use are daily quotas or per-client

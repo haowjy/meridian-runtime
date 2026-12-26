@@ -18,6 +18,10 @@ export interface DirectReaderOptions {
   maxConcurrentPerHost?: number;
   timeoutMs?: number;
   robotsTimeoutMs?: number;
+  /**
+   * 10 s by default. Extraction runs in a worker with a memory limit, so the wait is the only cost
+   * of a long page on a small shared CPU.
+   */
   extractionTimeoutMs?: number;
   /** A trusted dispatcher, e.g. createPublicDispatcher with the host's TLS options. */
   dispatcher?: Dispatcher;
@@ -95,7 +99,6 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
   const userAgent = opts.userAgent ?? "MeridianRuntime/1.0";
   const headers = { "user-agent": userAgent, accept: "text/markdown, text/html;q=0.9" };
   const queue = new HostQueue(opts.maxConcurrentPerHost ?? 2);
-  const extractTimeout = opts.extractionTimeoutMs ?? 3_000;
   const fetchTimeout = opts.timeoutMs ?? 15_000;
   const robotsTimeout = opts.robotsTimeoutMs ?? 3_000;
 
@@ -177,7 +180,7 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
       if (kind === "html") {
         const page = await extractInWorker(
           { html: text, finalUrl, view: options.view },
-          extractTimeout,
+          opts.extractionTimeoutMs,
           signal,
         );
         return typeof page === "string"

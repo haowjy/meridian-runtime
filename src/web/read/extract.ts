@@ -48,7 +48,10 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extractio
       ? null
       : new Readability(articleSource(document), { serializer: (box) => box }).parse();
   const mainLength = article?.textContent?.trim().length ?? 0;
-  const main = mainLength >= Math.max(500, wholeLength / 10) ? article?.content : undefined;
+  // A main box much shorter than the page is often an index's introduction without its list, so it
+  // must hold a third of the page, unless it is a long article under longer comments.
+  const enough = Math.max(500, wholeLength / 10, Math.min(wholeLength / 3, 20_000));
+  const main = mainLength >= enough ? article?.content : undefined;
   // Readability takes the page apart as it reads it. Parsing again, instead of giving it a copy,
   // keeps one page in memory at a time, which is what lets a long page fit the worker's limit.
   if (article && !main) document = readPage(html, finalUrl);
@@ -98,9 +101,9 @@ function readPage(html: string, finalUrl: string): Page {
 
 /**
  * Old hand-written sites lay a page out with tables, and a Markdown table cell can't hold a
- * paragraph or a heading: such a page read as one table row, or Readability kept one cell of it. A
- * table without a header whose cells hold blocks is layout, so it reads as its cells in order. A
- * table with a header is data and stays a table, whatever its cells hold.
+ * heading or several paragraphs: such a page read as one table row, or Readability kept one cell
+ * of it. A table without a header whose cells hold blocks is layout, so it reads as its cells in
+ * order. A table with a header is data and stays a table, whatever its cells hold.
  */
 function unwrapLayout(table: Element) {
   const cells = [];
@@ -114,18 +117,21 @@ function unwrapLayout(table: Element) {
       }
     }
   }
-  if (
-    !cells.some((cell) =>
-      cell.querySelector("h1, h2, h3, h4, h5, h6, p, ul, ol, dl, blockquote, pre, table"),
-    )
-  )
-    return;
+  if (!cells.some(holdsBlocks)) return;
   for (const cell of cells) {
     const box = table.ownerDocument.createElement("div");
     box.append(...cell.childNodes);
     table.before(box);
   }
   table.remove();
+}
+
+// One paragraph fits a Markdown cell: Google Docs and Word export every cell of a table that way.
+function holdsBlocks(cell: Element) {
+  return (
+    cell.querySelector("h1, h2, h3, h4, h5, h6, ul, ol, dl, blockquote, pre, table") !== null ||
+    cell.querySelectorAll("p").length > 1
+  );
 }
 
 /**

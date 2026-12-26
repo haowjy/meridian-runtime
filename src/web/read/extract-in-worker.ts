@@ -9,7 +9,7 @@ const MAX_SYNC_CHARS = 128 * 1024;
 
 export async function extractInWorker(
   request: ExtractRequest,
-  timeoutMs: number,
+  timeoutMs = 10_000,
   signal?: AbortSignal,
 ): Promise<Extraction> {
   signal?.throwIfAborted();
