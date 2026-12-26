@@ -234,7 +234,34 @@ it("fails open on missing robots but honors robots at the redirected destination
   });
 });
 
-it.each(["header", "markers", "shell", "forbidden"])(
+it("reads any public port and reports a rate limit with the wait the site asked for", async () => {
+  const site = "https://example.org:8443";
+  const pool = dispatcher.get(site);
+  for (const [path, status, headers] of [
+    ["/busy", 429, { "retry-after": "30" }],
+    ["/down", 503, { "retry-after": "Wed, 21 Oct 2099 07:28:00 GMT" }],
+    ["/broken", 503, {}],
+  ] as const) {
+    pool
+      // Sites such as web.archive.org answer 429 to any request carrying sec-fetch-mode.
+      .intercept({ path, headers: (sent) => !("sec-fetch-mode" in sent) })
+      .reply(status, "", { headers });
+  }
+  const reader = noRobots();
+  expect(await reader.read(`${site}/busy`)).toEqual({
+    kind: "rate_limited",
+    retryAfterMs: 30_000,
+    finalUrl: `${site}/busy`,
+    attempts: [],
+  });
+  expect(await reader.read(`${site}/down`)).toMatchObject({
+    kind: "rate_limited",
+    retryAfterMs: expect.any(Number),
+  });
+  expect(await reader.read(`${site}/broken`)).toMatchObject({ kind: "unreachable" });
+});
+
+it.each(["header", "markers", "shell", "forbidden", "rate limit"])(
   "tries a hosted provider for a direct %s failure",
   async (entry) => {
     if (entry === "header") {
@@ -252,8 +279,10 @@ it.each(["header", "markers", "shell", "forbidden"])(
         "/page",
         '<html><body><div id="app"></div><script src="/app.js"></script></body></html>',
       );
-    } else {
+    } else if (entry === "forbidden") {
       html("/page", "<p>Forbidden</p>", 403);
+    } else {
+      html("/page", "<p>Too many requests</p>", 429);
     }
     const reader = createWebReader({
       dispatcher,

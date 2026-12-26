@@ -60,6 +60,8 @@ export type ReadOutcome = { attempts: ProviderAttempt[] } & (
   | { kind: "file"; bytes: Uint8Array; mediaType: string; finalUrl: string; filename?: string }
   | { kind: "unsupported"; mediaType: string; finalUrl: string }
   | { kind: "refused"; reason: "robots" | "http" | "address"; finalUrl: string }
+  /** The site answered 429, or 503 with `Retry-After`; `retryAfterMs` is the wait it asked for. */
+  | { kind: "rate_limited"; finalUrl: string; retryAfterMs?: number }
   | {
       kind: "not_found" | "too_large" | "unreachable" | "bot_check" | "no_text" | "aborted";
       finalUrl: string;
