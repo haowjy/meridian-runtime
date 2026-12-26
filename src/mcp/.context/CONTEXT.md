@@ -1,9 +1,9 @@
 # MCP client
 
 `createMcpClient` reaches an MCP server (a child process over stdio, or a remote server over
-Streamable HTTP), lists its tools, calls one and checks that the server answers. `pin`, `pinHash`,
-`toTools`, `toCatalogue`, `describeTool` and `toContent` are pure functions over the tool list and
-replies. It has no tool registry, loop, storage, retry or idea of a thread or user: the host
+Streamable HTTP), lists its tools, calls one and checks that the server answers. `pin` and
+`toContent` are pure functions over the tool list and replies. How a pinned tool is named and
+described to a model is the host's text. It has no tool registry, loop, storage, retry or idea of a thread or user: the host
 supplies the command or URL, the child's environment, headers and a token function, and keeps the
 pin wherever it keeps such things. Design: `meridian-flow-docs/work/shared-mcp-design`.
 

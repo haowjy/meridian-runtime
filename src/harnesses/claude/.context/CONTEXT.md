@@ -9,10 +9,8 @@ The host decides how a turn starts (`resolveRunnerStart`), projects history when
 - **Config and home are separate inputs.** `cliConfigDir` becomes `CLAUDE_CONFIG_DIR` (the CLI's
   login and settings), `mountHomeDir` becomes `HOME` (what the agent sees). The host checkpoints
   and mounts them differently, so the runner never derives one from the other.
-- **The CLI's own tools are off by default** (`Edit`, `Write`, `Read`, `Bash`, `Agent`, `Task`):
-  the host's MCP server, loaded with `--strict-mcp-config`, gives the agent its tools instead.
-  Passing `tools` (e.g. `""` to remove every built-in tool) sends `--tools` and drops that default
-  `--disallowedTools` list unless `disallowedTools` is also passed.
+- **The host says which of the CLI's tools to block.** The runner blocks none by itself: a host
+  whose MCP server replaces them passes `tools: ""` or `disallowedTools`.
 - **Nonessential traffic is off by default.** `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` is set in
   the command's environment (overridable via `input.env`) because `--bare` alone still opens
   outbound Anthropic and Datadog connections.

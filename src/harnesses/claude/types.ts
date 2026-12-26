@@ -11,11 +11,11 @@ export interface ClaudeRunInput {
   cwd: string;
   /** `CLAUDE_CONFIG_DIR`: the CLI's login and settings. Never the same directory as `mountHomeDir`. */
   cliConfigDir: string;
-  /** `HOME`: what the agent reads as home (spaces, `~/.mars`, `~/.meridian`). */
+  /** `HOME`: what the agent reads as home. */
   mountHomeDir: string;
   /** Passed with `--strict-mcp-config`, so the CLI loads no other MCP server. */
   mcpConfigPath?: string;
-  /** Passed as `--tools` (e.g. `""` to disable all built-in tools). When set, `disallowedTools` has no default. */
+  /** Passed as `--tools` (e.g. `""` to disable all built-in tools). Default: the CLI's own tools. */
   tools?: string;
   /** Passed as `--allowedTools` (comma-separated). */
   allowedTools?: readonly string[];
@@ -23,7 +23,7 @@ export interface ClaudeRunInput {
   permissionMode?: string;
   /** Passed as `--bare`. */
   bare?: boolean;
-  /** Default when `tools` is unset: `Edit`, `Write`, `Read`, `Bash`, `Agent`, `Task`; the host's MCP tools replace them. */
+  /** Passed as `--disallowedTools` (comma-separated). */
   disallowedTools?: readonly string[];
   appendSystemPrompt?: string;
   model?: string;

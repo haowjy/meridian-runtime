@@ -6,8 +6,8 @@ never follow redirects and treat a redirect as a `transient` failure. An empty s
 list (`[]`) is a valid answer: it leaves the provider healthy and stops the fallback chain.
 Hosted fetch failures for one URL leave the provider healthy. Caller cancellation
 or a typed `aborted` error stops the chain. A provider's untyped `AbortError` is
-a transient failure when the caller hasn't canceled. An attempt list contains only
-calls actually made, in order. The attempt hook sees those same entries. If all
+a transient failure when the caller hasn't canceled. `onAttempt` sees only
+calls actually made, in order. If all
 providers are cooling down when a call starts, the chain probes the one due back first.
 
 The direct reader checks URL policy and public IPs before each hop. Any port is allowed except
@@ -25,8 +25,7 @@ Direct requests check robots rules per origin, including redirected destinations
 24-hour cache shares each origin's rules and fails open when they cannot be read. Then each
 hop enters a per-host FIFO queue. The fetch timeout starts after admission and covers
 the response body. The slot is released before HTML work, which runs in a separate worker with
-its own deadline: the bot-check markers, then extraction. The markers' regex can take seconds on a
-broken page, so it must not run on the main thread; a page out of time is `no_text`. PDF and
+its own deadline; a page out of time is `no_text`. PDF and
 raster signatures take precedence over the declared type. Streamed body limits apply before
 conversion. Text uses a byte-order mark first, then a recognised `Content-Type` charset, then an
 HTML charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x-user-defined` to
@@ -37,8 +36,8 @@ as HTML allows, still has a body; linkedom alone keeps the tags as written. The 
 limits its heap, not all a read costs the host: the page and result strings and the worker itself
 come on top, and a hostile page added about 320 MB to the process. To fit long pages under that
 limit, extraction keeps one page in memory at a time: Readability gets the page itself, not a copy,
-and a page it doesn't read as main is parsed again for the whole read. Markdown is built from the
-DOM and its links from the Markdown tree, with no HTML or Markdown string parsed twice. A 4 MB book
+and a page it doesn't read as main is parsed again for the whole read. Markdown is built from
+the DOM, never from an HTML string. A 4 MB book
 (War and Peace) fits in about a second of CPU on a fast machine; a 7 MB page (Gutenberg's complete
 Shakespeare) runs out of memory and is `no_text`. The deadline defaults to 10 s because the memory
 limit makes waiting the only cost of a long page, and production runs on a small shared CPU: even on

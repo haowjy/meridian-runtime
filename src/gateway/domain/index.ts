@@ -7,12 +7,6 @@
  */
 
 export {
-  type CompactionPolicy,
-  type CompactionTrigger,
-  type ResolveCompactionTriggerInput,
-  resolveCompactionTrigger,
-} from "./compaction-trigger.js";
-export {
   fitMedia,
   inlineMediaBytes,
   type MediaCandidate,

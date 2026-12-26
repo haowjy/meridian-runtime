@@ -8,7 +8,6 @@ import remarkGfm from "remark-gfm";
 import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 import type { ReadAddressOptions } from "../index.js";
-import { treeAddresses, webAddress } from "./markdown.js";
 
 const toMarkdown = unified().use(rehypeRemark).use(remarkGfm).use(remarkStringify).freeze();
 
@@ -25,15 +24,15 @@ export interface ExtractedPage {
   markdown: string;
   title?: string;
   readAs: "main" | "whole";
-  links: string[];
-  imageUrls: string[];
 }
 
 /** A page is `no_text` when nothing readable is left, also when extraction ran out of time. */
 export type Extraction = ExtractedPage | "bot_check" | "no_text";
 
 function isChallenge(html: string): boolean {
-  return /(?:<title>\s*Just a moment[.!…\s]*<\/title>|\b(?:window\.)?_cf_chl_opt\s*=|<script[^>]+\/cdn-cgi\/challenge-platform\/|<(?:script|iframe)[^>]+captcha-delivery\.com\/)/i.test(
+  // `[^<>]`, not `[^>]`: a page can repeat `<script` without closing it, and each one would then be
+  // searched to the end of the page, which took seconds on 128 KB.
+  return /(?:<title>\s*Just a moment[.!…\s]*<\/title>|\b(?:window\.)?_cf_chl_opt\s*=|<script[^<>]+\/cdn-cgi\/challenge-platform\/|<(?:script|iframe)[^<>]+captcha-delivery\.com\/)/i.test(
     html,
   );
 }
@@ -64,7 +63,6 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extractio
     markdown,
     title: main ? article?.title || title : title,
     readAs: main ? "main" : "whole",
-    ...treeAddresses(tree, finalUrl),
   };
 }
 
@@ -94,8 +92,9 @@ function readPage(html: string, finalUrl: string): Page {
     ["img", "src"],
   ] as const) {
     for (const element of document.querySelectorAll(`${tag}[${attribute}]`)) {
-      const url = webAddress(element.getAttribute(attribute) ?? "", finalUrl);
-      if (url) element.setAttribute(attribute, url);
+      const url = URL.parse(element.getAttribute(attribute) ?? "", finalUrl);
+      if (url?.protocol === "http:" || url?.protocol === "https:")
+        element.setAttribute(attribute, url.href);
       else element.removeAttribute(attribute);
     }
   }

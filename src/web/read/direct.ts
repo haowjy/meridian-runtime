@@ -8,7 +8,6 @@ import {
 } from "../public-transport.js";
 import { BodyTooLargeError, decodeText, readBytes, readMedia } from "./body.js";
 import { extractInWorker } from "./extract-in-worker.js";
-import { markdownAddresses, parseUrl } from "./markdown.js";
 import { HostQueue } from "./queue.js";
 import { createRobotsCheck } from "./robots.js";
 
@@ -146,11 +145,10 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
     options: ReadAddressOptions,
     signal?: AbortSignal,
   ): Promise<ReadOutcome> {
-    const url = parseUrl(address);
-    if (!url) return { kind: "refused", reason: "address", finalUrl: address, attempts: [] };
+    const url = URL.parse(address);
+    if (!url) return { kind: "refused", reason: "address", finalUrl: address };
     url.hash = "";
     let target = url;
-    const attempts: ReadOutcome["attempts"] = [];
     try {
       const outcome = await walkPublicRedirects(
         url,
@@ -170,11 +168,11 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
         },
       );
       const finalUrl = target.href;
-      if (outcome.kind !== "body") return { ...outcome, finalUrl, attempts };
+      if (outcome.kind !== "body") return { ...outcome, finalUrl };
       const { kind, mediaType, bytes, charset } = outcome.body;
       if (kind === "file")
-        return { kind, mediaType, bytes, finalUrl, filename: filenameFor(target), attempts };
-      if (kind === "unsupported") return { kind, mediaType, finalUrl, attempts };
+        return { kind, mediaType, bytes, finalUrl, filename: filenameFor(target) };
+      if (kind === "unsupported") return { kind, mediaType, finalUrl };
 
       const text = decodeText(bytes, charset);
       if (kind === "html") {
@@ -184,32 +182,28 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
           signal,
         );
         return typeof page === "string"
-          ? { kind: page, finalUrl, attempts }
-          : { kind: "page", ...page, finalUrl, attempts };
+          ? { kind: page, finalUrl }
+          : { kind: "page", ...page, finalUrl };
       }
-      if (!text.trim()) return { kind: "no_text", finalUrl, attempts };
+      if (!text.trim()) return { kind: "no_text", finalUrl };
       return {
         kind: "page",
         markdown: text,
         finalUrl,
         readAs: kind === "markdown" ? "site_markdown" : "plain_text",
-        ...markdownAddresses(text, finalUrl),
-        attempts,
       };
     } catch (cause) {
       const finalUrl = target.href;
-      if (signal?.aborted) return { kind: "aborted", finalUrl, attempts };
-      if (cause instanceof RobotsRefusal)
-        return { kind: "refused", reason: "robots", finalUrl, attempts };
-      if (cause instanceof AddressRefusal)
-        return { kind: "refused", reason: "address", finalUrl, attempts };
-      if (cause instanceof BodyTooLargeError) return { kind: "too_large", finalUrl, attempts };
+      if (signal?.aborted) return { kind: "aborted", finalUrl };
+      if (cause instanceof RobotsRefusal) return { kind: "refused", reason: "robots", finalUrl };
+      if (cause instanceof AddressRefusal) return { kind: "refused", reason: "address", finalUrl };
+      if (cause instanceof BodyTooLargeError) return { kind: "too_large", finalUrl };
       if (
         isPrivateError(cause) ||
         cause instanceof TypeError ||
         (cause instanceof Error && cause.name === "TimeoutError")
       ) {
-        return { kind: "unreachable", finalUrl, attempts };
+        return { kind: "unreachable", finalUrl };
       }
       throw cause;
     }

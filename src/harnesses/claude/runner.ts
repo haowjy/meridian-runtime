@@ -3,7 +3,6 @@ import { type ExecChunk, SandboxEndedError } from "../../sandbox/index.js";
 import { type ClaudeStreamParser, createClaudeStreamParser } from "./parse-stream.js";
 import type { ClaudeRunInput, ClaudeRunOutcome } from "./types.js";
 
-const DEFAULT_DISALLOWED_TOOLS = ["Edit", "Write", "Read", "Bash", "Agent", "Task"];
 const DEFAULT_TIMEOUT_SECONDS = 600;
 const STDERR_TAIL = 2_000;
 
@@ -107,8 +106,6 @@ function claudeCommand(input: ClaudeRunInput): {
   env: Record<string, string>;
   stdin: string;
 } {
-  const disallowed =
-    input.disallowedTools ?? (input.tools !== undefined ? [] : DEFAULT_DISALLOWED_TOOLS);
   const args = [
     input.binary ?? "claude",
     "-p",
@@ -122,7 +119,9 @@ function claudeCommand(input: ClaudeRunInput): {
     ...(input.tools !== undefined ? ["--tools", input.tools] : []),
     ...(input.permissionMode ? ["--permission-mode", input.permissionMode] : []),
     ...(input.allowedTools?.length ? ["--allowedTools", input.allowedTools.join(",")] : []),
-    ...(disallowed.length ? ["--disallowedTools", disallowed.join(",")] : []),
+    ...(input.disallowedTools?.length
+      ? ["--disallowedTools", input.disallowedTools.join(",")]
+      : []),
     ...(input.mcpConfigPath ? ["--mcp-config", input.mcpConfigPath, "--strict-mcp-config"] : []),
     ...(input.appendSystemPrompt ? ["--append-system-prompt", input.appendSystemPrompt] : []),
     ...(input.model ? ["--model", input.model] : []),

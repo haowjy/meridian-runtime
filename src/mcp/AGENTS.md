@@ -12,8 +12,7 @@ A client for MCP servers over stdio and Streamable HTTP. Rationale and the rules
 - No SDK type in a public type (`types.ts`). Only `session.ts`, `fault.ts` and `client.ts` import
   the SDK.
 - Imports nothing from `src/gateway`. `gateway-types.test.ts` is the one file that does, to check
-  `ToolDefinition` and `ContentPart` stay assignable to the gateway's `Tool`, `TextPart` and
-  `MediaPart`.
+  `ContentPart` stays assignable to the gateway's `TextPart` and `MediaPart`.
 - Never set the SDK's `redirectPolicy: "follow"`: `fetch` would then carry the token and custom
   headers to another origin.
 - The outcome of a call comes from the raw JSON-RPC message, never from what `callTool` returned

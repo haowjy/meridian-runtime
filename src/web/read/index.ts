@@ -3,8 +3,6 @@ import type { ChainOptions, FetchFallbackProvider, WebReader } from "../index.js
 import { isPublicHost } from "../public-transport.js";
 import { TEXT_LIMIT } from "./body.js";
 import { allowedAddress, createDirectReader, type DirectReaderOptions } from "./direct.js";
-import { extractInWorker } from "./extract-in-worker.js";
-import { markdownAddresses, parseUrl } from "./markdown.js";
 
 export {
   createExaContentsProvider,
@@ -12,7 +10,6 @@ export {
   createTinyFetchProvider,
   type FetchProviderOptions,
 } from "./fallbacks.js";
-export { extractMarkdownLinks } from "./markdown.js";
 
 export interface WebReaderOptions extends ChainOptions, DirectReaderOptions {
   fallbacks?: readonly FetchFallbackProvider[];
@@ -26,8 +23,7 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
   return {
     async read(address, options = {}, signal) {
       const first = await direct(address, options, signal);
-      if (signal?.aborted)
-        return { kind: "aborted", finalUrl: first.finalUrl, attempts: first.attempts };
+      if (signal?.aborted) return { kind: "aborted", finalUrl: first.finalUrl };
       if (
         !fallbacks.length ||
         (first.kind !== "bot_check" &&
@@ -43,31 +39,14 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
         async (provider, signal) => {
           const result = await provider.fetchPage(first.finalUrl, options, signal);
           if (result.kind !== "page") return result.kind;
-          const url = parseUrl(result.finalUrl);
+          const url = URL.parse(result.finalUrl);
           if (!url || !allowedAddress(url) || !isPublicHost(url.hostname)) {
             return "unreachable" as const;
           }
           url.hash = "";
-          const finalUrl = url.href;
-          if ("html" in result) {
-            if (Buffer.byteLength(result.html) > TEXT_LIMIT) return "too_large" as const;
-            const page = await extractInWorker(
-              { html: result.html, finalUrl, view: options.view },
-              opts.extractionTimeoutMs,
-              signal,
-            );
-            return typeof page === "string"
-              ? page
-              : { ...page, title: result.title ?? page.title, finalUrl };
-          }
           if (Buffer.byteLength(result.markdown) > TEXT_LIMIT) return "too_large" as const;
           if (!result.markdown.trim()) return "no_text" as const;
-          return {
-            markdown: result.markdown,
-            title: result.title,
-            finalUrl,
-            ...markdownAddresses(result.markdown, finalUrl),
-          };
+          return { markdown: result.markdown, title: result.title, finalUrl: url.href };
         },
         {
           ...opts,
@@ -77,9 +56,8 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
         },
       );
 
-      const { attempts } = outcome;
-      if (signal?.aborted || attempts.at(-1)?.errorKind === "aborted") {
-        return { kind: "aborted", finalUrl: first.finalUrl, attempts };
+      if (signal?.aborted || outcome.kind === "aborted") {
+        return { kind: "aborted", finalUrl: first.finalUrl };
       }
       if (outcome.kind === "found" && typeof outcome.value !== "string") {
         return {
@@ -87,10 +65,9 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
           ...outcome.value,
           readAs: "rendered",
           provider: outcome.provider,
-          attempts,
         };
       }
-      return { ...first, attempts };
+      return first;
     },
   };
 }

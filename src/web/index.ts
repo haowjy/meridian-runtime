@@ -18,10 +18,9 @@ export interface SearchResult {
   pdfUrl?: string;
 }
 
-export type SearchOutcome = (
+export type SearchOutcome =
   | { kind: "found"; results: SearchResult[]; provider: string }
-  | { kind: "unavailable"; message: string }
-) & { attempts: ProviderAttempt[] };
+  | { kind: "unavailable"; message: string };
 
 export interface SearchProvider {
   readonly id: string;
@@ -36,7 +35,6 @@ export type FetchFallbackOptions = ReadAddressOptions;
 
 export type FetchFallbackResult =
   | { kind: "page"; markdown: string; finalUrl: string; title?: string }
-  | { kind: "page"; html: string; finalUrl: string; title?: string }
   | { kind: "bot_check" | "no_text" | "unreachable" | "not_found" };
 
 export interface FetchFallbackProvider {
@@ -48,15 +46,13 @@ export interface FetchFallbackProvider {
   ): Promise<FetchFallbackResult>;
 }
 
-export type ReadOutcome = { attempts: ProviderAttempt[] } & (
+export type ReadOutcome =
   | {
       kind: "page";
       markdown: string;
       title?: string;
       finalUrl: string;
       readAs: "site_markdown" | "plain_text" | "main" | "whole" | "rendered";
-      links: string[];
-      imageUrls: string[];
       provider?: string;
     }
   | { kind: "file"; bytes: Uint8Array; mediaType: string; finalUrl: string; filename?: string }
@@ -67,8 +63,7 @@ export type ReadOutcome = { attempts: ProviderAttempt[] } & (
   | {
       kind: "not_found" | "too_large" | "unreachable" | "bot_check" | "no_text" | "aborted";
       finalUrl: string;
-    }
-);
+    };
 
 export interface WebReader {
   read(url: string, options?: ReadAddressOptions, signal?: AbortSignal): Promise<ReadOutcome>;

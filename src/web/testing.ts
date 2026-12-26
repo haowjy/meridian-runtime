@@ -15,7 +15,7 @@ export function createFakeFetchFallback(
 }
 
 export function createFakeWebReader(
-  read: WebReader["read"] = async (finalUrl) => ({ kind: "no_text", finalUrl, attempts: [] }),
+  read: WebReader["read"] = async (finalUrl) => ({ kind: "no_text", finalUrl }),
 ): WebReader {
   return { read };
 }
