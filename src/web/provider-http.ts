@@ -8,7 +8,7 @@ export interface ProviderHttpOptions {
   timeoutMs?: number;
 }
 
-function retryAfter(value: string | null): number | undefined {
+export function retryAfterMs(value: string | null): number | undefined {
   if (value === null) return;
   const ms = /^\d+(?:\.\d+)?$/.test(value)
     ? Math.ceil(Number(value) * 1_000)
@@ -78,7 +78,7 @@ export function createProviderClient(
               throw new WebProviderError(
                 "rate_limited",
                 message,
-                retryAfter(response.headers.get("retry-after")),
+                retryAfterMs(response.headers.get("retry-after")),
               );
             }
             if (status === 402) throw new WebProviderError("quota_exhausted", message);

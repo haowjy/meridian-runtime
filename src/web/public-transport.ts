@@ -122,6 +122,17 @@ const REDIRECT_SAFE_HEADERS = new Set(["accept", "accept-language", "user-agent"
 const REDIRECT_STATUS = new Set([301, 302, 303, 307, 308]);
 const defaultDispatcher = createPublicDispatcher();
 
+/**
+ * undici's fetch adds `sec-fetch-mode: cors` as a browser script would. Some sites
+ * (web.archive.org) answer every request that carries it with 429, so a page request sends only
+ * the headers its caller chose.
+ */
+const withoutFetchMetadata: Dispatcher.DispatcherComposeInterceptor =
+  (dispatch) => (options, handler) => {
+    const { "sec-fetch-mode": _, ...headers } = options.headers as Record<string, string>;
+    return dispatch({ ...options, headers }, handler);
+  };
+
 function carriesNothing(init: FetchInit): boolean {
   const method = (init.method ?? "GET").toUpperCase();
   if ((method !== "GET" && method !== "HEAD") || init.body != null || init.referrer) return false;
@@ -146,7 +157,7 @@ export async function walkPublicRedirects<T>(
       const response = await fetch(target, {
         ...init,
         signal: signal ?? init.signal,
-        dispatcher: dispatcher ?? defaultDispatcher,
+        dispatcher: (dispatcher ?? defaultDispatcher).compose(withoutFetchMetadata),
         redirect: "manual",
       });
       if (!REDIRECT_STATUS.has(response.status)) return { value: await consume(response, target) };

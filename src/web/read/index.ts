@@ -33,6 +33,7 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
         !fallbacks.length ||
         (first.kind !== "bot_check" &&
           first.kind !== "no_text" &&
+          first.kind !== "rate_limited" &&
           !(first.kind === "refused" && first.reason === "http"))
       ) {
         return first;
