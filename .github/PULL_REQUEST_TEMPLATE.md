@@ -54,9 +54,9 @@
 
 <machine · workload · method>
 
-| Path | Before | After | Change |
-|---|---:|---:|---:|
-| <path> | <N> ms | <N> ms | <±N%> |
+| Path   | Before |  After | Change |
+| ------ | -----: | -----: | -----: |
+| <path> | <N> ms | <N> ms |  <±N%> |
 
 ## Design decisions
 
@@ -76,10 +76,10 @@
      exact. Below the table, explain how a part works only where the diff alone
      would not make it clear. -->
 
-| # | Part | Why it's here | Key paths | Source | Tests | Docs |
-|---|---|---|---|---|---|---|
-| 1 | <part> | <reason> | `<path>` | +N / -N | +N / -N | +N / -N |
-| | **Total (N files)** | | | **+N / -N** | **+N / -N** | **+N / -N** |
+| #   | Part                | Why it's here | Key paths | Source      | Tests       | Docs        |
+| --- | ------------------- | ------------- | --------- | ----------- | ----------- | ----------- |
+| 1   | <part>              | <reason>      | `<path>`  | +N / -N     | +N / -N     | +N / -N     |
+|     | **Total (N files)** |               |           | **+N / -N** | **+N / -N** | **+N / -N** |
 
 ## Compatibility and risk
 
@@ -136,6 +136,6 @@
 - Docs updated:
 - After merge:
 
-| Spawn | Agent | Model | Role |
-|---|---|---|---|
-| <id> | <agent> | <model> | <what it did, and what it reviewed or verified> |
+| Spawn | Agent   | Model   | Role                                            |
+| ----- | ------- | ------- | ----------------------------------------------- |
+| <id>  | <agent> | <model> | <what it did, and what it reviewed or verified> |
