@@ -1,7 +1,6 @@
 /** Normal mock responses: resolve content once, then serialize the same response as JSON or paced SSE. */
 import type { ServerResponse } from "node:http";
 import type { MockModelStep } from "../../mock-script.js";
-import { MOCK_SAMPLES } from "./samples.js";
 
 const LOREM_WORDS =
   "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua Ut enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat".split(
@@ -9,8 +8,7 @@ const LOREM_WORDS =
   );
 
 function resolveResponse(step: MockModelStep, requestCount: number, promptTokens: number) {
-  const sample = step.sample ? MOCK_SAMPLES[step.sample] : undefined;
-  let text = step.text ?? sample?.text ?? "";
+  let text = step.text ?? "";
   if (step.lorem) {
     const paragraphSize = step.lorem.wordsPerParagraph ?? 80;
     const words: string[] = [];
@@ -22,7 +20,7 @@ function resolveResponse(step: MockModelStep, requestCount: number, promptTokens
   } else if (step.repeat !== undefined) {
     text = Array.from({ length: step.repeat }, () => text).join("\n\n");
   }
-  const reasoning = step.reasoning ?? sample?.reasoning ?? "";
+  const reasoning = step.reasoning ?? "";
   const toolCalls = (step.toolCalls ?? []).map((call, index) => ({
     id: call.id ?? `call_mock_${requestCount}_${index}`,
     type: "function" as const,

@@ -127,11 +127,9 @@ Provider terminal failure/truncation takes precedence over accumulated tool call
 OpenAI incomplete/failed responses and compatible length/content-filter finishes
 never become successful tool-use just because a call was streamed earlier.
 
-The dev mock selects a queued step, a built-in trigger, or its configured default,
-then sends every normal response through `adapters/mock/response.ts`. Samples,
-lorem, literal content and tool calls share JSON/SSE serialization, synthetic
-byte-derived usage and cancellation-aware pacing. The mock's configured default response is tool-free; `times` belongs only to the script queue. Deliberately malformed
-or hanging transport probes stay separate.
+The dev mock answers with a queued script step or its default response, never by what the prompt
+says: a phrase it reacted to would be one host's, and another host's prompt could set it off. The
+default response is tool-free; `times` belongs only to the script queue.
 
 The compatible accumulator persists visible `reasoning_content` as a canonical
 reasoning part before text and tools. This carries no provider signature or
@@ -316,10 +314,10 @@ receive the canonical unions unchanged, and a root `allOf` is refused at tool re
 No request sets an output limit: adapters that require an explicit provider field send the model's
 `maxOutputTokens`, and the others leave the provider default.
 
-## Context sizing and compaction math
+## Context sizing
 
-`./gateway` exports pure, Node-free context sizing helpers built over `TokenizerFamily`, `PDF_PAGE_TOKENS`, and `GenerateRequest`:
-
-- `estimateModelJsonTokens`, `estimateModelPartTokens`, `estimateOutputTokens`, and `estimateRequestTokens` (`domain/token-estimate.ts`) estimate request and streamed-output size conservatively by tokenizer family and CJK script, using fixed allowances for images and PDFs and optionally anchoring to the last provider-reported `inputTokens` baseline so only newly appended messages are estimated.
-- `resolveCompactionTrigger` (`domain/compaction-trigger.ts`) computes `warnThresholdTokens`, `compactThresholdTokens`, `hardFitLimitTokens`, and `outputReserveTokens` from a model's `contextWindow`/`maxOutputTokens` and a caller-supplied `CompactionPolicy` (policy numbers stay in each host's catalog).
-- `splitOversizedText` (`helpers/split-oversized-text.ts`) splits a single oversized string under a caller predicate without breaking UTF-16 surrogate pairs, preferring newline boundaries near the end of each chunk.
+`estimateModelJsonTokens`, `estimateModelPartTokens`, `estimateOutputTokens` and
+`estimateRequestTokens` (`domain/token-estimate.ts`) estimate request and streamed-output size
+conservatively by tokenizer family and CJK script, with fixed allowances for images and PDFs. They can
+anchor to the last provider-reported `inputTokens`, so only newly appended messages are estimated.
+When to warn, compact or split is the host's policy, not the gateway's.

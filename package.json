@@ -27,7 +27,7 @@
   "sideEffects": false,
   "packageManager": "pnpm@12.21.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.1"
   },
   "files": [
     "dist"
@@ -101,10 +101,6 @@
       "types": "./dist/web/index.d.ts",
       "default": "./dist/web/index.js"
     },
-    "./web/chain": {
-      "types": "./dist/web/chain.d.ts",
-      "default": "./dist/web/chain.js"
-    },
     "./web/public-fetch": {
       "types": "./dist/web/public-fetch.d.ts",
       "default": "./dist/web/public-fetch.js"
@@ -132,7 +128,6 @@
       "./script",
       "./sandbox",
       "./web",
-      "./web/chain",
       "./web/search",
       "./web/testing"
     ]

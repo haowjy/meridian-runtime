@@ -30,10 +30,9 @@ export class CooldownTracker {
   }
 }
 
-export type ChainResult<T> = { attempts: ProviderAttempt[] } & (
+export type ChainResult<T> =
   | { kind: "found"; value: T; provider: string }
-  | { kind: "unavailable"; message: string }
-);
+  | { kind: "aborted" | "unavailable"; message: string };
 
 interface RunOptions<T> extends ChainOptions {
   signal?: AbortSignal;
@@ -47,13 +46,8 @@ export async function runFallbackChain<T, P extends { readonly id: string }>(
   options: RunOptions<T>,
 ): Promise<ChainResult<T>> {
   const { cooldowns, now = Date.now, signal, onAttempt, pageFailure } = options;
-  const attempts: ProviderAttempt[] = [];
-  const unavailable = (message: string): ChainResult<T> => ({
-    kind: "unavailable",
-    message,
-    attempts,
-  });
-  if (signal?.aborted) return unavailable("Request aborted");
+  const aborted = { kind: "aborted", message: "Request aborted" } as const;
+  if (signal?.aborted) return aborted;
 
   let soonest: P | undefined;
   let minWait = Infinity;
@@ -68,12 +62,10 @@ export async function runFallbackChain<T, P extends { readonly id: string }>(
   if (!ready.length && soonest) ready.push(soonest);
 
   for (const provider of ready) {
-    if (signal?.aborted) return unavailable("Request aborted");
+    if (signal?.aborted) return aborted;
     const start = now();
     const record = (attempt: Omit<ProviderAttempt, "provider" | "durationMs">) => {
-      const entry = { provider: provider.id, durationMs: now() - start, ...attempt };
-      attempts.push(entry);
-      onAttempt?.(entry);
+      onAttempt?.({ provider: provider.id, durationMs: now() - start, ...attempt });
     };
 
     let value: T;
@@ -83,7 +75,7 @@ export async function runFallbackChain<T, P extends { readonly id: string }>(
       const error = providerError(cause, signal);
       cooldowns.failed(provider.id, error);
       record({ outcome: "error", errorKind: error.kind, message: error.message });
-      if (error.kind === "aborted") return unavailable("Request aborted");
+      if (error.kind === "aborted") return aborted;
       continue;
     }
 
@@ -94,12 +86,15 @@ export async function runFallbackChain<T, P extends { readonly id: string }>(
       continue;
     }
     record({ outcome: "success" });
-    return { kind: "found", value, provider: provider.id, attempts };
+    return { kind: "found", value, provider: provider.id };
   }
 
-  return unavailable(
-    providers.length ? "No provider could complete the request" : "No providers configured",
-  );
+  return {
+    kind: "unavailable",
+    message: providers.length
+      ? "No provider could complete the request"
+      : "No providers configured",
+  };
 }
 
 export function providerError(cause: unknown, signal?: AbortSignal): WebProviderError {
