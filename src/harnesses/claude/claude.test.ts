@@ -393,6 +393,7 @@ esac
     const prior = `<prior_conversation>\n${"é😀".repeat(70_000)}\n</prior_conversation>`;
     const { outcome, events, read, out } = await run([frames.init, ...oneCall(), frames.result()], {
       prior,
+      input: { disallowedTools: ["Edit", "Bash"] },
     });
 
     expect(read("args").split("\n").slice(0, -1)).toEqual([
@@ -404,7 +405,7 @@ esac
       "--resume",
       "sess-0",
       "--disallowedTools",
-      "Edit,Write,Read,Bash,Agent,Task",
+      "Edit,Bash",
       "--mcp-config",
       "/etc/flow mcp.json",
       "--strict-mcp-config",
