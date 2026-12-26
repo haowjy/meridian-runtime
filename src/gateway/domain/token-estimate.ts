@@ -113,7 +113,17 @@ export function estimateModelPartTokens(part: unknown, tokenizer: TokenizerFamil
           : FILE_PART_TOKEN_ESTIMATE;
     return fixed + estimateModelJsonTokens({ ...rest, source: sourceWithoutPayload }, tokenizer);
   }
+  if (record.type === "tool_result" && Array.isArray(record.content)) {
+    const { content, ...envelope } = record;
+    return (
+      partsTokens(content as unknown[], tokenizer) + estimateModelJsonTokens(envelope, tokenizer)
+    );
+  }
   return estimateModelJsonTokens(record, tokenizer);
+}
+
+function partsTokens(parts: readonly unknown[], tokenizer: TokenizerFamily): number {
+  return parts.reduce<number>((sum, part) => sum + estimateModelPartTokens(part, tokenizer), 0);
 }
 
 function messageTokens(
@@ -121,10 +131,7 @@ function messageTokens(
   tokenizer: TokenizerFamily,
 ): number {
   const { content, ...envelope } = message;
-  return (
-    estimateModelJsonTokens(envelope, tokenizer) +
-    content.reduce((sum, part) => sum + estimateModelPartTokens(part, tokenizer), 0)
-  );
+  return estimateModelJsonTokens(envelope, tokenizer) + partsTokens(content, tokenizer);
 }
 
 function messagesTokens(messages: GenerateRequest["messages"], tokenizer: TokenizerFamily): number {
