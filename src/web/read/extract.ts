@@ -31,7 +31,17 @@ export interface ExtractedPage {
   imageUrls: string[];
 }
 
-export function extractHtml({ html, finalUrl, view }: ExtractRequest): ExtractedPage | undefined {
+/** A page is `no_text` when nothing readable is left, also when extraction ran out of time. */
+export type Extraction = ExtractedPage | "bot_check" | "no_text";
+
+function isChallenge(html: string): boolean {
+  return /(?:<title>\s*Just a moment[.!…\s]*<\/title>|\b(?:window\.)?_cf_chl_opt\s*=|<script[^>]+\/cdn-cgi\/challenge-platform\/|<(?:script|iframe)[^>]+captcha-delivery\.com\/)/i.test(
+    html,
+  );
+}
+
+export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extraction {
+  if (isChallenge(html)) return "bot_check";
   let { document } = parseHTML(html);
   if (document.documentElement?.localName !== "html") {
     ({ document } = parseHTML(`<html><head></head><body>${html}</body></html>`));
@@ -67,7 +77,7 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extracted
   const markdown = String(
     toMarkdown.processSync(main ? (article.content ?? "") : body.innerHTML),
   ).trim();
-  if (!markdown) return;
+  if (!markdown) return "no_text";
   return {
     markdown,
     title: main ? article.title || title : title,

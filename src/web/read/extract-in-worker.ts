@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { Worker } from "node:worker_threads";
 import { abortable } from "../chain.js";
-import type { ExtractedPage, ExtractRequest } from "./extract.js";
+import type { Extraction, ExtractRequest } from "./extract.js";
 
 const workerUrl = new URL("./extract-worker.js", import.meta.url);
 const workerBuilt = existsSync(workerUrl);
@@ -11,10 +11,10 @@ export async function extractInWorker(
   request: ExtractRequest,
   timeoutMs: number,
   signal?: AbortSignal,
-): Promise<ExtractedPage | undefined> {
+): Promise<Extraction> {
   signal?.throwIfAborted();
   if (!workerBuilt) {
-    if (request.html.length > MAX_SYNC_CHARS) return;
+    if (request.html.length > MAX_SYNC_CHARS) return "no_text";
     const { extractHtml } = await import("./extract.js");
     signal?.throwIfAborted();
     return extractHtml(request);
@@ -33,7 +33,7 @@ export async function extractInWorker(
     if (!(cause instanceof Error && "code" in cause && cause.code === "ERR_WORKER_INIT_FAILED")) {
       throw cause;
     }
-    if (request.html.length > MAX_SYNC_CHARS) return;
+    if (request.html.length > MAX_SYNC_CHARS) return "no_text";
     const { extractHtml } = await import("./extract.js");
     signal?.throwIfAborted();
     return extractHtml(request);
@@ -42,15 +42,15 @@ export async function extractInWorker(
   const timeout = AbortSignal.timeout(timeoutMs);
   const deadline = signal ? AbortSignal.any([timeout, signal]) : timeout;
   try {
-    const result = new Promise<ExtractedPage | undefined>((resolve, reject) => {
+    const result = new Promise<Extraction>((resolve, reject) => {
       worker.once("message", resolve);
       worker.once("error", reject);
-      worker.once("exit", () => resolve(undefined));
+      worker.once("exit", () => resolve("no_text"));
     });
     return await abortable(() => result, deadline);
   } catch {
     signal?.throwIfAborted();
-    return undefined;
+    return "no_text";
   } finally {
     await worker.terminate();
   }
