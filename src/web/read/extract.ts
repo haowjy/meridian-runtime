@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm";
 import remarkStringify from "remark-stringify";
 import { unified } from "unified";
 import type { ReadAddressOptions } from "../index.js";
-import { markdownAddresses, webAddress } from "./markdown.js";
+import { parseUrl } from "./url.js";
 
 const toMarkdown = unified()
   .use(rehypeParse, { fragment: true })
@@ -27,8 +27,6 @@ export interface ExtractedPage {
   markdown: string;
   title?: string;
   readAs: "main" | "whole";
-  links: string[];
-  imageUrls: string[];
 }
 
 export function extractHtml({ html, finalUrl, view }: ExtractRequest): ExtractedPage | undefined {
@@ -52,8 +50,9 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extracted
     ["img", "src"],
   ] as const) {
     for (const element of document.querySelectorAll(`${tag}[${attribute}]`)) {
-      const url = webAddress(element.getAttribute(attribute) ?? "", finalUrl);
-      if (url) element.setAttribute(attribute, url);
+      const url = parseUrl(element.getAttribute(attribute) ?? "", finalUrl);
+      if (url?.protocol === "http:" || url?.protocol === "https:")
+        element.setAttribute(attribute, url.href);
       else element.removeAttribute(attribute);
     }
   }
@@ -72,7 +71,6 @@ export function extractHtml({ html, finalUrl, view }: ExtractRequest): Extracted
     markdown,
     title: main ? article.title || title : title,
     readAs: main ? "main" : "whole",
-    ...markdownAddresses(markdown, finalUrl),
   };
 }
 

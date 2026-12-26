@@ -7,9 +7,9 @@ import {
 } from "../public-transport.js";
 import { BodyTooLargeError, decodeText, readBytes, readMedia } from "./body.js";
 import { extractInWorker } from "./extract-in-worker.js";
-import { markdownAddresses, parseUrl } from "./markdown.js";
 import { HostQueue } from "./queue.js";
 import { createRobotsCheck } from "./robots.js";
+import { parseUrl } from "./url.js";
 
 export interface DirectReaderOptions {
   userAgent?: string;
@@ -193,7 +193,6 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
         markdown: text,
         finalUrl,
         readAs: kind === "markdown" ? "site_markdown" : "plain_text",
-        ...markdownAddresses(text, finalUrl),
         attempts,
       };
     } catch (cause) {

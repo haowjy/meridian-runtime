@@ -4,7 +4,7 @@ import { isPublicHost } from "../public-transport.js";
 import { TEXT_LIMIT } from "./body.js";
 import { allowedAddress, createDirectReader, type DirectReaderOptions } from "./direct.js";
 import { extractInWorker } from "./extract-in-worker.js";
-import { markdownAddresses, parseUrl } from "./markdown.js";
+import { parseUrl } from "./url.js";
 
 export {
   createExaContentsProvider,
@@ -12,7 +12,6 @@ export {
   createTinyFetchProvider,
   type FetchProviderOptions,
 } from "./fallbacks.js";
-export { extractMarkdownLinks } from "./markdown.js";
 
 export interface WebReaderOptions extends ChainOptions, DirectReaderOptions {
   fallbacks?: readonly FetchFallbackProvider[];
@@ -62,12 +61,7 @@ export function createWebReader(opts: WebReaderOptions = {}): WebReader {
           }
           if (Buffer.byteLength(result.markdown) > TEXT_LIMIT) return "too_large" as const;
           if (!result.markdown.trim()) return "no_text" as const;
-          return {
-            markdown: result.markdown,
-            title: result.title,
-            finalUrl,
-            ...markdownAddresses(result.markdown, finalUrl),
-          };
+          return { markdown: result.markdown, title: result.title, finalUrl };
         },
         {
           ...opts,
