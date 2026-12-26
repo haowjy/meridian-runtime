@@ -142,8 +142,10 @@ workflow `release.yml`, environment `npm`.
 
 ## Git
 
-Work on a branch and open a PR; `main` takes PRs only. The PR body's `## Changelog` section says
-what changed for a consumer. Any model may merge a reviewed PR with green CI.
+Work on a branch and open a PR; `main` takes PRs only. Start from the
+[PR template](.github/PULL_REQUEST_TEMPLATE.md) so every PR carries its `## Changelog` (what changed
+for a consumer), examples, compatibility notes, and verification. Any model may merge a reviewed PR
+with green CI.
 
 ## Trying a change in Flow before it is published
 
