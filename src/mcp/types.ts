@@ -116,22 +116,8 @@ export interface Pin {
 export interface PinProblem {
   /** The tool the problem is about, when it has a name. */
   tool?: string;
-  problem:
-    | "not_listed"
-    | "invalid_tool"
-    | "task_required"
-    | "duplicate_choice"
-    | "bad_model_name"
-    | "duplicate_model_name";
+  problem: "not_listed" | "invalid_tool" | "task_required" | "duplicate_choice";
   message: string;
-}
-
-/** What the model is sent for one tool. Structurally the gateway's `Tool`. */
-export interface ToolDefinition {
-  type: "function";
-  name: string;
-  description: string;
-  inputSchema: JsonObject;
 }
 
 /** Structurally the gateway's `TextPart` and `MediaPart`. */

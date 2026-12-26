@@ -20,7 +20,7 @@ package; each part is a subpath entry with its source in `src/<part>/`:
   inside any `Sandbox`. Read its [AGENTS.md](src/harnesses/claude/AGENTS.md) and
   [.context](src/harnesses/claude/.context/CONTEXT.md) before changing it.
 - `src/mcp` (`./mcp`): a client for MCP servers over stdio and Streamable HTTP, with the pure
-  functions that pin a server's tools and turn them and replies into what a model reads. Imports
+  functions that pin a server's tools and turn replies into message parts. Imports
   nothing from the gateway. Read its [AGENTS.md](src/mcp/AGENTS.md) and
   [.context](src/mcp/.context/CONTEXT.md) before changing it.
 - `src/script` (`./script`, `./script/quickjs`, `./script/testing`): the script port (JavaScript a
