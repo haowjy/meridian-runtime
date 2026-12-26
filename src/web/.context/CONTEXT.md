@@ -43,9 +43,14 @@ Shakespeare) runs out of memory and is `no_text`. The deadline defaults to 10 s 
 limit makes waiting the only cost of a long page, and production runs on a small shared CPU: even on
 a fast laptop, four War and Peace reads at once each took longer than 3 s.
 
-Main is Readability's box when it holds a tenth of the page and either a third of it or 20,000
-characters. An index page's main box is often its introduction without the list, which is what
-the reader came for; a long article under a longer comment section still reads as the article.
+Main is Readability's box when the page states when it was published (JSON-LD of an article type,
+or `article:published_time`) and the box holds 500 characters; without a date it must also hold a
+third of the page. An index's box is often its introduction without the list, which is what the
+reader came for. Neither the box's share of the page nor what was dropped tells the two apart: a
+short news article is a tenth of its page, under menus and promos that are links like an index's
+list. When the date is wrong about an index (a serial's contents page in WordPress), the reply
+still says `main` and the caller can ask for the whole page; nothing tells it that an article is
+buried in a whole one.
 
 Before Readability, `<font>` is unwrapped (Readability makes it a `<span>`, which runs a page
 wrapped in one into a single paragraph), and a table without a header is layout when a cell holds
