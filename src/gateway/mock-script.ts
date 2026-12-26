@@ -19,18 +19,17 @@ const toolCallSchema = z
   });
 
 const responseFields = {
-  /** Choose one text source: literal text, an authored sample, or generated lorem. */
+  /** Choose one text source: literal text or generated lorem. */
   text: z.string().max(1_000_000).optional(),
-  sample: z.enum(["scene", "critique", "outline", "markdown"]).optional(),
   lorem: z
     .strictObject({
       words: z.number().int().min(1).max(100_000),
       wordsPerParagraph: z.number().int().min(1).max(1_000).optional(),
     })
     .optional(),
-  /** Thinking before text/tools; an empty string suppresses a sample's thinking. */
+  /** Thinking before text/tools. */
   reasoning: z.string().max(1_000_000).optional(),
-  /** Repeat literal/sample text, separated by blank lines. Use lorem.words for lorem size. */
+  /** Repeat literal text, separated by blank lines. Use lorem.words for lorem size. */
   repeat: z.number().int().min(1).max(100).optional(),
   /** Delay before headers and the first output. */
   delayMs: z.number().int().min(0).max(120_000).optional(),
@@ -41,32 +40,25 @@ const responseFields = {
 };
 
 function validTextSource(response: z.infer<typeof responseShape>): boolean {
+  const repeat = response.repeat ?? 1;
   return (
-    [response.text, response.sample, response.lorem].filter((value) => value !== undefined)
-      .length <= 1 &&
-    !(response.lorem && response.repeat !== undefined) &&
-    (response.text?.length ?? (response.sample ? 10_000 : 0)) * (response.repeat ?? 1) +
-      (response.reasoning?.length ?? 0) +
-      2 * ((response.repeat ?? 1) - 1) <=
-      2_000_000 &&
-    (response.repeat === undefined || response.text !== undefined || response.sample !== undefined)
+    !(response.text !== undefined && response.lorem) &&
+    (response.repeat === undefined || response.text !== undefined) &&
+    (response.text?.length ?? 0) * repeat + (response.reasoning?.length ?? 0) + 2 * (repeat - 1) <=
+      2_000_000
   );
 }
 
 const responseShape = z.strictObject(responseFields);
 const sourceMessage =
-  "choose at most one of text, sample, lorem; repeat needs text/sample; expanded text and reasoning must fit 2,000,000 characters";
+  "choose at most one of text, lorem; repeat needs text; expanded text and reasoning must fit 2,000,000 characters";
 
 /** Repeated defaults cannot execute tools or consume queue-step budgets. */
 export const mockModelDefaultResponseSchema = responseShape
   .refine(validTextSource, { message: sourceMessage })
   .refine(
-    (response) =>
-      response.text !== undefined ||
-      response.sample ||
-      response.lorem ||
-      response.reasoning !== undefined,
-    { message: "a default response needs text, sample, lorem, or reasoning" },
+    (response) => response.text !== undefined || response.lorem || response.reasoning !== undefined,
+    { message: "a default response needs text, lorem, or reasoning" },
   );
 export type MockModelDefaultResponse = z.infer<typeof mockModelDefaultResponseSchema>;
 
@@ -93,19 +85,17 @@ export const mockModelStepSchema = z
   .refine(
     (step) =>
       step.text !== undefined ||
-      step.sample ||
       step.lorem ||
       step.reasoning !== undefined ||
       step.toolCalls ||
       step.error,
-    { message: "a step needs text, sample, lorem, reasoning, toolCalls, or error" },
+    { message: "a step needs text, lorem, reasoning, toolCalls, or error" },
   )
   .refine(
     (step) =>
       !step.error ||
       [
         step.text,
-        step.sample,
         step.lorem,
         step.reasoning,
         step.toolCalls,

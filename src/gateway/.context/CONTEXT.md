@@ -127,11 +127,9 @@ Provider terminal failure/truncation takes precedence over accumulated tool call
 OpenAI incomplete/failed responses and compatible length/content-filter finishes
 never become successful tool-use just because a call was streamed earlier.
 
-The dev mock selects a queued step, a built-in trigger, or its configured default,
-then sends every normal response through `adapters/mock/response.ts`. Samples,
-lorem, literal content and tool calls share JSON/SSE serialization, synthetic
-byte-derived usage and cancellation-aware pacing. The mock's configured default response is tool-free; `times` belongs only to the script queue. Deliberately malformed
-or hanging transport probes stay separate.
+The dev mock answers with a queued script step or its default response, never by what the prompt
+says: a phrase it reacted to would be one host's, and another host's prompt could set it off. The
+default response is tool-free; `times` belongs only to the script queue.
 
 The compatible accumulator persists visible `reasoning_content` as a canonical
 reasoning part before text and tools. This carries no provider signature or
