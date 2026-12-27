@@ -163,6 +163,19 @@ function findReasoningItemEntry(
   );
 }
 
+function ensureReasoningItemEntry(
+  acc: StreamAccumulator,
+  params: { itemId?: string; outputIndex: number },
+): ReasoningItemEntry {
+  const entry = findReasoningItemEntry(acc, params) ?? {
+    outputIndex: params.outputIndex,
+    text: "",
+  };
+  if (params.itemId) entry.itemId = params.itemId;
+  entry.outputIndex = params.outputIndex;
+  return entry;
+}
+
 function rememberReasoningOutputItem(
   acc: StreamAccumulator,
   item: OpenAI.Responses.ResponseReasoningItem,
@@ -171,15 +184,7 @@ function rememberReasoningOutputItem(
   // `response.output_item.*` and the completed response output can carry
   // metadata (notably encrypted_content) without carrying the full accumulated
   // text. Merge metadata into any entry created earlier by reasoning deltas.
-  const entry = findReasoningItemEntry(acc, {
-    itemId: item.id,
-    outputIndex,
-  }) ?? {
-    outputIndex,
-    text: "",
-  };
-  entry.itemId = item.id;
-  entry.outputIndex = outputIndex;
+  const entry = ensureReasoningItemEntry(acc, { itemId: item.id, outputIndex });
   if (item.encrypted_content) entry.encrypted = item.encrypted_content;
   if (entry.text === "" && Array.isArray(item.summary)) {
     const summary = item.summary
@@ -313,16 +318,10 @@ export function* eventsFromResponseStreamEvent(
     case "response.reasoning_summary_text.delta": {
       const text = typeof event.delta === "string" ? event.delta : "";
       if (text) {
-        const entry = findReasoningItemEntry(acc, {
+        const entry = ensureReasoningItemEntry(acc, {
           itemId: event.item_id,
           outputIndex: event.output_index,
-        }) ?? {
-          itemId: event.item_id,
-          outputIndex: event.output_index,
-          text: "",
-        };
-        entry.itemId = event.item_id;
-        entry.outputIndex = event.output_index;
+        });
         const chunk =
           entry.summaryIndex !== undefined &&
           event.summary_index !== entry.summaryIndex &&
@@ -355,16 +354,10 @@ export function* eventsFromResponseStreamEvent(
         // Reasoning deltas carry both `item_id` and `output_index` when the
         // provider knows them. The helper lets this delta merge with metadata
         // learned from output-item events in either order.
-        const entry = findReasoningItemEntry(acc, {
+        const entry = ensureReasoningItemEntry(acc, {
           itemId: event.item_id,
           outputIndex: event.output_index,
-        }) ?? {
-          itemId: event.item_id,
-          outputIndex: event.output_index,
-          text: "",
-        };
-        entry.itemId = event.item_id;
-        entry.outputIndex = event.output_index;
+        });
         entry.text += text;
         rememberReasoningItemEntry(acc, entry);
         yield {
@@ -582,16 +575,10 @@ export function* eventsFromResponseStreamEvent(
     case "response.reasoning_text.done": {
       // Reasoning.done supplies the final full reasoning text for an item. Store
       // it authoritatively, preserving any item metadata already reconciled.
-      const entry = findReasoningItemEntry(acc, {
+      const entry = ensureReasoningItemEntry(acc, {
         itemId: event.item_id,
         outputIndex: event.output_index,
-      }) ?? {
-        itemId: event.item_id,
-        outputIndex: event.output_index,
-        text: "",
-      };
-      entry.itemId = event.item_id;
-      entry.outputIndex = event.output_index;
+      });
       entry.text = event.text;
       rememberReasoningItemEntry(acc, entry);
       break;

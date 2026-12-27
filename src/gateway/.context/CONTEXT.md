@@ -76,7 +76,7 @@ still reach the caller) and turns it into the timeout error, carrying the adapte
 the visible text and settle billing. It relies on every adapter running in the envelope. A transport error the envelope catches attaches
 the same partial `result`; when `open()` itself throws an HTTP error before any frame arrives, the error event sets `refusedAtOpen: true`.
 Every stream accumulator starts with `finishReason: null`: if a stream closes normally without an abort or a terminal stop reason,
-the envelope yields a retryable `network_error` carrying the accumulated `result` instead of `end`.
+the envelope yields a retryable `network_error` (carrying the partial `result` with `finishReason: "error"` when content or usage accumulated) instead of `end`.
 A stop before an attempt starts, including one during retry backoff, made no call for that attempt
 and ends the stream with no `end` or `error`.
 `ProviderConfig.continuousUsageStats` opts an OpenAI-compatible host (such as DeepInfra / vLLM)

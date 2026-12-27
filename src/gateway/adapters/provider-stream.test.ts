@@ -161,9 +161,35 @@ describe("streamProvider cut streams and refusedAtOpen", () => {
       retryable: true,
       result: {
         content: [{ type: "text", text: "partial" }],
-        finishReason: null,
+        finishReason: "error",
       },
     });
+
+    const emptyEvents: StreamEvent[] = [];
+    for await (const event of streamProvider<string>({
+      start: START,
+      signal: undefined,
+      open: async () => (async function* () {})(),
+      events: function* () {},
+      result: () => ({
+        content: [],
+        toolCalls: [],
+        finishReason: null,
+        usage: { inputTokens: 0, outputTokens: 0 },
+        model: "m",
+        provider: "p",
+      }),
+    })) {
+      emptyEvents.push(event);
+    }
+    const emptyError = emptyEvents.at(-1);
+    expect(emptyError).toMatchObject({
+      type: "error",
+      code: "network_error",
+      message: "the model stream ended before its stop",
+      retryable: true,
+    });
+    expect("result" in (emptyError ?? {})).toBe(false);
   });
 
   it("sets refusedAtOpen only when open() fails with an HTTP status", async () => {

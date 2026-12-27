@@ -83,7 +83,7 @@ export async function* streamProvider<Frame>(spec: {
       code: "network_error",
       message: "the model stream ended before its stop",
       retryable: true,
-      result,
+      ...(hasPartialOutput(result) ? { result: { ...result, finishReason: "error" } } : {}),
     };
     return;
   }

@@ -143,10 +143,11 @@ export function* eventsFromGeminiChunk(
       yield { type: "usage", usage };
     }
   }
-  // A blocked prompt comes with no candidate at all.
-  if (chunk.promptFeedback?.blockReason) {
+  // A blocked prompt comes with no candidate at all; ignore the proto unspecified sentinel.
+  const blockReason = chunk.promptFeedback?.blockReason;
+  if (blockReason && blockReason !== "BLOCKED_REASON_UNSPECIFIED") {
     acc.finishReason = "error";
-    const { blockReason, blockReasonMessage, safetyRatings } = chunk.promptFeedback;
+    const { blockReasonMessage, safetyRatings } = chunk.promptFeedback ?? {};
     const blockedRatings = (safetyRatings ?? [])
       .filter((rating) => rating.blocked && rating.category)
       .map((rating) =>

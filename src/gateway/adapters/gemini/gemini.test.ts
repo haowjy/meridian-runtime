@@ -304,5 +304,12 @@ describe("Gemini stream folding", () => {
     expect(errorEvent.message).toContain("Prompt violated safety policy");
     expect(errorEvent.message).toContain("HARM_CATEGORY_DANGEROUS_CONTENT (HIGH)");
     expect(errorEvent.message).not.toContain("HARM_CATEGORY_HARASSMENT");
+
+    const unspecified = fold({
+      promptFeedback: { blockReason: "BLOCKED_REASON_UNSPECIFIED" },
+      candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
+    });
+    expect(unspecified.events.some((event) => event.type === "error")).toBe(false);
+    expect(buildGenerateResult(unspecified.acc).finishReason).toBe("end_turn");
   });
 });
