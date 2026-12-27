@@ -22,7 +22,10 @@ async function release(iterator: Promise<AsyncIterator<unknown> | undefined>): P
 export async function* streamProvider<Frame>(spec: {
   start: Extract<StreamEvent, { type: "start" }>;
   signal: AbortSignal | undefined;
-  /** Called on every provider frame, including frames that emit no canonical StreamEvent. */
+  /**
+   * Called on every provider frame, even one that maps to no event. Only Gemini passes
+   * it, since its SDK client can't be given a `fetch` per attempt; the others use `withBodyProgress`.
+   */
   onProgress?: () => void;
   errorPatterns?: Partial<ProviderErrorPatterns>;
   /** Reshapes an SDK error whose status, message or headers `mapProviderHttpError` can't read as is. */

@@ -13,7 +13,7 @@ import {
   type ProviderErrorPatterns,
   providerClientOptions,
   providerFetch,
-  withSseKeepaliveProgress,
+  withBodyProgress,
 } from "../provider-http-error.js";
 import { streamProvider } from "../provider-stream.js";
 import { toAnthropicMessageParams } from "./request-map.js";
@@ -70,12 +70,11 @@ export function createAnthropicAdapter(config: ProviderConfig): ProviderAdapter 
       const acc = createStreamAccumulator(model.id, providerId, call.longCacheWrites);
       const { client, fetch: baseFetch } = clientFor(request);
       const attemptClient = options?.onProgress
-        ? client.withOptions({ fetch: withSseKeepaliveProgress(baseFetch, options.onProgress) })
+        ? client.withOptions({ fetch: withBodyProgress(baseFetch, options.onProgress) })
         : client;
       return streamProvider({
         start: { type: "start", model: model.id, provider: providerId },
         signal: request.signal,
-        onProgress: options?.onProgress,
         errorPatterns: ANTHROPIC_ERROR_PATTERNS,
         open: () =>
           attemptClient.beta.messages.create(toAnthropicMessageParams(request, model, call), {

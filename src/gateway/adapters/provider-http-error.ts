@@ -109,44 +109,18 @@ export const providerFetch: typeof fetch = async (input, init) => {
 };
 
 /**
- * Wraps an SSE response body in a byte-for-byte passthrough stream that notifies `onProgress`
- * whenever an SSE keepalive arrives (`event: ping` or a `:` comment line such as OpenRouter's
- * `: OPENROUTER PROCESSING`). Provider SDKs silently drop these frames before yielding events,
- * so without this hook long silent waits trip the per-attempt stall timer.
+ * Wraps `fetch` so every chunk of a successful response body calls `onProgress`. Provider SDKs
+ * drop keepalives (Anthropic's `event: ping`, OpenRouter's `: OPENROUTER PROCESSING` comments)
+ * before yielding a frame, so only the body shows that a quiet stream is alive.
  */
-export function withSseKeepaliveProgress(
-  baseFetch: typeof fetch,
-  onProgress: () => void,
-): typeof fetch {
+export function withBodyProgress(baseFetch: typeof fetch, onProgress: () => void): typeof fetch {
   return async (input, init) => {
     const response = await baseFetch(input, init);
-    if (
-      !response.ok ||
-      !response.body ||
-      !response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")
-    ) {
-      return response;
-    }
-    const decoder = new TextDecoder();
-    let pending = "";
-    const checkLine = (raw: string) => {
-      const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
-      if (line === "event: ping" || line === "event:ping" || line.startsWith(":")) onProgress();
-    };
+    if (!response.ok || !response.body) return response;
     const passthrough = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
+        onProgress();
         controller.enqueue(chunk);
-        pending += decoder.decode(chunk, { stream: true });
-        let newline = pending.indexOf("\n");
-        while (newline !== -1) {
-          checkLine(pending.slice(0, newline));
-          pending = pending.slice(newline + 1);
-          newline = pending.indexOf("\n");
-        }
-      },
-      flush() {
-        pending += decoder.decode();
-        if (pending.length > 0) checkLine(pending);
       },
     });
     return new Response(response.body.pipeThrough(passthrough), {

@@ -14,7 +14,7 @@ import {
   OPENAI_ENV_OPTOUT,
   providerClientOptions,
   providerFetch,
-  withSseKeepaliveProgress,
+  withBodyProgress,
 } from "../provider-http-error.js";
 import { streamProvider } from "../provider-stream.js";
 import { toOpenAIChatCompletionParams } from "./request-map.js";
@@ -46,12 +46,11 @@ export function createOpenAICompatibleAdapter(config: ProviderConfig): ProviderA
       const acc = createStreamAccumulator(model.id, providerId);
       const { client, fetch: baseFetch } = clientFor(request);
       const attemptClient = options?.onProgress
-        ? client.withOptions({ fetch: withSseKeepaliveProgress(baseFetch, options.onProgress) })
+        ? client.withOptions({ fetch: withBodyProgress(baseFetch, options.onProgress) })
         : client;
       return streamProvider({
         start: { type: "start", model: model.id, provider: providerId },
         signal: request.signal,
-        onProgress: options?.onProgress,
         open: () =>
           attemptClient.chat.completions.create(
             {

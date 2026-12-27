@@ -12,7 +12,7 @@ import {
   OPENAI_ENV_OPTOUT,
   providerClientOptions,
   providerFetch,
-  withSseKeepaliveProgress,
+  withBodyProgress,
 } from "../provider-http-error.js";
 import { streamProvider } from "../provider-stream.js";
 import { toOpenAIResponsesParams } from "./request-map.js";
@@ -44,12 +44,11 @@ export function createOpenAIResponsesAdapter(config: ProviderConfig): ProviderAd
       const acc = createStreamAccumulator(model.id, providerId, call.longCacheWrites);
       const { client, fetch: baseFetch } = clientFor(request);
       const attemptClient = options?.onProgress
-        ? client.withOptions({ fetch: withSseKeepaliveProgress(baseFetch, options.onProgress) })
+        ? client.withOptions({ fetch: withBodyProgress(baseFetch, options.onProgress) })
         : client;
       return streamProvider({
         start: { type: "start", model: model.id, provider: providerId },
         signal: request.signal,
-        onProgress: options?.onProgress,
         open: () =>
           attemptClient.responses.create(toOpenAIResponsesParams(request, model, call), {
             signal: request.signal,

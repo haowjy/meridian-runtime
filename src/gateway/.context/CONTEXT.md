@@ -102,12 +102,11 @@ call, and every `result` names the provider and model that produced it.
 Each attempt has an inactivity stall timer and an absolute ceiling timer on one
 derived signal. Every stream event re-arms the stall timer, so a slow model that
 keeps streaming is never killed; the ceiling is a backstop, not the normal end.
-Adapters also invoke an optional `onProgress` hook from `attempt-stream.ts` for wire-level
-liveness that emits no canonical event: `streamProvider` calls it on every provider frame, and
-the SSE adapters (`anthropic`, `openai`, `openai-compatible`) wrap SSE response bodies in a
-byte-for-byte passthrough `TransformStream` (`withSseKeepaliveProgress`) so `event: ping` frames
-and `:` comment keepalives (such as OpenRouter's `: OPENROUTER PROCESSING`) re-arm the stall
-timer even though provider SDKs silently drop them.
+Adapters also call an `onProgress` hook from `attempt-stream.ts` for signs of life that emit no
+event. The `anthropic`, `openai` and `openai-compatible` adapters call it on every chunk of the
+response body (`withBodyProgress`), because their SDKs drop keepalives such as `event: ping` and
+OpenRouter's `: OPENROUTER PROCESSING`; Gemini calls it on every SDK frame. A connection that only
+ever sends keepalives therefore ends at the ceiling, not the stall timer.
 `attemptStallMs` and `attemptCeilingMs` in the gateway config override the defaults in
 `deadline.ts` (`DEFAULT_ATTEMPT_STALL_MS`, `DEFAULT_ATTEMPT_CEILING_MS`); 0
 disables either. A `ProviderConfig` may also set `attemptStallMs` for a host that buffers
