@@ -110,7 +110,10 @@ and `:` comment keepalives (such as OpenRouter's `: OPENROUTER PROCESSING`) re-a
 timer even though provider SDKs silently drop them.
 `attemptStallMs` and `attemptCeilingMs` in the gateway config override the defaults in
 `deadline.ts` (`DEFAULT_ATTEMPT_STALL_MS`, `DEFAULT_ATTEMPT_CEILING_MS`); 0
-disables either. A timeout is a retryable provider error. Iterator cleanup
+disables either. A `ProviderConfig` may also set `attemptStallMs` for a host that buffers
+complete tool calls without streaming (such as Gemini Developer API); `GatewayConfig.attemptStallMs`
+wins when set, else `ProviderConfig.attemptStallMs`, else `DEFAULT_ATTEMPT_STALL_MS`.
+A timeout is a retryable provider error. Iterator cleanup
 cannot hold cancellation hostage.
 
 ## Canonicalization and errors

@@ -238,6 +238,47 @@ describe("openai-compatible request mapping and stream collection", () => {
         retryable: true,
         result: { content: [{ type: "text", text: "partial" }], finishReason: "error" },
       });
+
+      // ProviderConfig.attemptStallMs applies when GatewayConfig.attemptStallMs is unset,
+      // and GatewayConfig.attemptStallMs wins when explicitly set.
+      const providerScoped = createGateway({
+        reasoningLevels: [],
+        attemptCeilingMs: 5_000,
+        providers: [{ ...provider, attemptStallMs: 60 }],
+      });
+      const providerStalled = [];
+      for await (const event of providerScoped.stream({
+        model: "test",
+        promptCacheRetention: "none",
+        messages: [user("hi")],
+      })) {
+        providerStalled.push(event);
+      }
+      expect(providerStalled.at(-1)).toMatchObject({
+        type: "error",
+        code: "provider_error",
+        message: "Model stream stalled for 60ms",
+      });
+
+      const gatewayOverride = createGateway({
+        reasoningLevels: [],
+        attemptStallMs: 45,
+        attemptCeilingMs: 5_000,
+        providers: [{ ...provider, attemptStallMs: 5_000 }],
+      });
+      const overrideStalled = [];
+      for await (const event of gatewayOverride.stream({
+        model: "test",
+        promptCacheRetention: "none",
+        messages: [user("hi")],
+      })) {
+        overrideStalled.push(event);
+      }
+      expect(overrideStalled.at(-1)).toMatchObject({
+        type: "error",
+        code: "provider_error",
+        message: "Model stream stalled for 45ms",
+      });
     } finally {
       fetcher.mockRestore();
     }
