@@ -31,6 +31,11 @@ conversion. Text uses a byte-order mark first, then a recognised `Content-Type` 
 HTML charset declaration in the first 1 KiB (mapping meta UTF-16 to UTF-8 and `x-user-defined` to
 windows-1252). If no recognised charset is found, the reader uses UTF-8.
 
+Text that is neither Markdown nor HTML (JSON, CSV, XML, source code, `text/plain`) is a
+`plain_text` page: the decoded text untouched, with the media type the site declared. A host that
+parses it as Markdown changes it (escapes, indentation, entities), so the type is there for the host
+to keep it as the kind of file it is.
+
 Extraction parses HTML as a browser does (parse5), so a page that leaves out `<body>` or `<html>`,
 as HTML allows, still has a body; linkedom alone keeps the tags as written. The worker's 128 MB
 limits its heap, not all a read costs the host: the page and result strings and the worker itself
