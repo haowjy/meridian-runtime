@@ -10,6 +10,7 @@ import type { ProviderAdapter } from "./ports/provider-adapter.js";
 export interface ResolvedRoute {
   adapter: ProviderAdapter;
   model: ModelInfo;
+  attemptStallMs?: number;
 }
 
 /** Model ID -> route, built once at gateway construction from the providers list. */
@@ -40,6 +41,7 @@ export function buildProviderRegistry(
       }
       registry.set(model.id, {
         adapter,
+        ...(config.attemptStallMs === undefined ? {} : { attemptStallMs: config.attemptStallMs }),
         model: {
           ...model,
           wire: config.adapter,

@@ -75,15 +75,15 @@ export function createGateway(config: GatewayConfig): Gateway {
   const gateway: Gateway = {
     async *stream(request: GenerateRequest): AsyncIterable<StreamEvent> {
       const retry = config.retry;
-      const timeoutOverrides: ModelAttemptTimeoutOverrides = {
-        attemptStallMs: config.attemptStallMs,
-        attemptCeilingMs: config.attemptCeilingMs,
-      };
 
       // Routing errors (unknown model, missing adapter) are surfaced as
       // non-retryable invalid_request errors.
       try {
         const route = resolveRoute(registry, request, config.defaultModel);
+        const timeoutOverrides: ModelAttemptTimeoutOverrides = {
+          attemptStallMs: config.attemptStallMs ?? route.attemptStallMs,
+          attemptCeilingMs: config.attemptCeilingMs,
+        };
         yield* streamWithRetry(
           route.adapter,
           request,

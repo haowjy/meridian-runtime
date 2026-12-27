@@ -481,6 +481,12 @@ export interface ProviderConfig {
   continuousUsageStats?: true;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
   skipThoughtSignatureValidator?: boolean;
+  /**
+   * Per-provider inactivity stall timeout override (ms), used when `GatewayConfig.attemptStallMs`
+   * is unset — e.g. for hosts like Gemini Developer API that buffer complete tool calls without
+   * streaming intermediate chunks. 0 disables the stall guard for this provider.
+   */
+  attemptStallMs?: number;
   models: ProviderModel[];
 }
 

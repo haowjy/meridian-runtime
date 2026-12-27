@@ -109,6 +109,29 @@ export const providerFetch: typeof fetch = async (input, init) => {
 };
 
 /**
+ * Wraps `fetch` so every chunk of a successful response body calls `onProgress`. Provider SDKs
+ * drop keepalives (Anthropic's `event: ping`, OpenRouter's `: OPENROUTER PROCESSING` comments)
+ * before yielding a frame, so only the body shows that a quiet stream is alive.
+ */
+export function withBodyProgress(baseFetch: typeof fetch, onProgress: () => void): typeof fetch {
+  return async (input, init) => {
+    const response = await baseFetch(input, init);
+    if (!response.ok || !response.body) return response;
+    const passthrough = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        onProgress();
+        controller.enqueue(chunk);
+      },
+    });
+    return new Response(response.body.pipeThrough(passthrough), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
+}
+
+/**
  * Constructor options every adapter's SDK client shares. `maxRetries: 0` because the
  * gateway owns retries (`streamWithRetry`); SDK retries would multiply them.
  *

@@ -400,4 +400,20 @@ describe("Anthropic prompt-cache marks", () => {
     );
     expect(limitedParams.max_tokens).toBe(512);
   });
+
+  it("enables eager_input_streaming on mapped tools so large arguments stream incrementally", () => {
+    const params = toParams(
+      {
+        promptCacheRetention: "none",
+        messages: [user("write a chapter")],
+        tools: [skillTool],
+      },
+      { id: "claude-sonnet-4-6", maxOutputTokens: 8192 },
+      "anthropic",
+    );
+    expect(params.tools?.[0]).toMatchObject({
+      name: "skill",
+      eager_input_streaming: true,
+    });
+  });
 });
