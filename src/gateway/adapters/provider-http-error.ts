@@ -109,6 +109,55 @@ export const providerFetch: typeof fetch = async (input, init) => {
 };
 
 /**
+ * Wraps an SSE response body in a byte-for-byte passthrough stream that notifies `onProgress`
+ * whenever an SSE keepalive arrives (`event: ping` or a `:` comment line such as OpenRouter's
+ * `: OPENROUTER PROCESSING`). Provider SDKs silently drop these frames before yielding events,
+ * so without this hook long silent waits trip the per-attempt stall timer.
+ */
+export function withSseKeepaliveProgress(
+  baseFetch: typeof fetch,
+  onProgress: () => void,
+): typeof fetch {
+  return async (input, init) => {
+    const response = await baseFetch(input, init);
+    if (
+      !response.ok ||
+      !response.body ||
+      !response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")
+    ) {
+      return response;
+    }
+    const decoder = new TextDecoder();
+    let pending = "";
+    const checkLine = (raw: string) => {
+      const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+      if (line === "event: ping" || line === "event:ping" || line.startsWith(":")) onProgress();
+    };
+    const passthrough = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        controller.enqueue(chunk);
+        pending += decoder.decode(chunk, { stream: true });
+        let newline = pending.indexOf("\n");
+        while (newline !== -1) {
+          checkLine(pending.slice(0, newline));
+          pending = pending.slice(newline + 1);
+          newline = pending.indexOf("\n");
+        }
+      },
+      flush() {
+        pending += decoder.decode();
+        if (pending.length > 0) checkLine(pending);
+      },
+    });
+    return new Response(response.body.pipeThrough(passthrough), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
+}
+
+/**
  * Constructor options every adapter's SDK client shares. `maxRetries: 0` because the
  * gateway owns retries (`streamWithRetry`); SDK retries would multiply them.
  *

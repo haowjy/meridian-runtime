@@ -22,6 +22,8 @@ async function release(iterator: Promise<AsyncIterator<unknown> | undefined>): P
 export async function* streamProvider<Frame>(spec: {
   start: Extract<StreamEvent, { type: "start" }>;
   signal: AbortSignal | undefined;
+  /** Called on every provider frame, including frames that emit no canonical StreamEvent. */
+  onProgress?: () => void;
   errorPatterns?: Partial<ProviderErrorPatterns>;
   /** Reshapes an SDK error whose status, message or headers `mapProviderHttpError` can't read as is. */
   normalizeError?: (err: unknown) => unknown;
@@ -51,6 +53,7 @@ export async function* streamProvider<Frame>(spec: {
       while (true) {
         const next = await Promise.race([frames.next(), aborted]);
         if (next === ABORTED || next.done) break;
+        spec.onProgress?.();
         for (const event of spec.events(next.value)) {
           yield event;
           if (event.type === "error") return;

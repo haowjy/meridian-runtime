@@ -87,11 +87,12 @@ export function createGeminiAdapter(config: ProviderConfig): ProviderAdapter {
   const providerId = config.id;
 
   return {
-    stream(request, model, call) {
+    stream(request, model, call, options) {
       const acc = createStreamAccumulator(model, providerId);
       return streamProvider({
         start: { type: "start", model: model.id, provider: providerId },
         signal: request.signal,
+        onProgress: options?.onProgress,
         open: () =>
           clientFor(request).models.generateContentStream(
             toGeminiParams(request, model, call, config.skipThoughtSignatureValidator),

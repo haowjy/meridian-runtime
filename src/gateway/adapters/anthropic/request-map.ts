@@ -433,6 +433,9 @@ function mapTools(tools: Tool[] | undefined, projectSchema: boolean): BetaTool[]
   return tools.map((tool) => ({
     name: tool.name,
     description: tool.description,
+    // Stream tool JSON fragments as they are generated instead of buffering each parameter
+    // server-side until complete, which causes multi-minute silences on large writes/commands.
+    eager_input_streaming: true,
     input_schema: (projectSchema
       ? anthropicToolSchema(tool.inputSchema)
       : tool.inputSchema) as BetaTool.InputSchema,

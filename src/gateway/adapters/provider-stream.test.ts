@@ -240,4 +240,37 @@ describe("streamProvider cut streams and refusedAtOpen", () => {
     expect(midStream).toMatchObject({ type: "error", code: "server_error" });
     expect("refusedAtOpen" in (midStream ?? {})).toBe(false);
   });
+
+  it("invokes onProgress for every provider frame including non-emitting ones", async () => {
+    let progressCalls = 0;
+    const events: StreamEvent[] = [];
+    for await (const event of streamProvider<string>({
+      start: START,
+      signal: undefined,
+      onProgress: () => {
+        progressCalls++;
+      },
+      open: async () =>
+        (async function* () {
+          yield "silent-frame-1";
+          yield "silent-frame-2";
+          yield "text-frame";
+        })(),
+      events: function* (frame) {
+        if (frame === "text-frame") yield { type: "text.delta", text: "ok" };
+      },
+      result: () => ({
+        content: [{ type: "text", text: "ok" }],
+        toolCalls: [],
+        finishReason: "end_turn",
+        usage: { inputTokens: 1, outputTokens: 1 },
+        model: "m",
+        provider: "p",
+      }),
+    })) {
+      events.push(event);
+    }
+    expect(progressCalls).toBe(3);
+    expect(events.at(-1)).toMatchObject({ type: "end" });
+  });
 });

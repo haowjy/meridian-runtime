@@ -3,7 +3,8 @@
  * Pins implementation decisions (rewrite or delete these cases when one changes):
  * - Gateway-owned provider retry policy (kb/wiki/architecture/model-gateway.md#calls-time-out-on-stalls-not-on-a-deadline)
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createGateway } from "../../create-gateway.js";
 import { text, user } from "../../helpers/messages.js";
 import {
   createMockOpenAICompatibleServer,
@@ -132,5 +133,113 @@ describe("openai-compatible request mapping and stream collection", () => {
 
     [...eventsFromOpenAIChunk({ choices: [{ delta: {}, finish_reason: "stop" }] }, acc)];
     expect(buildGenerateResult(acc).finishReason).toBe("end_turn");
+  });
+
+  it("re-arms the stall timer on SSE comment keepalives and still aborts on genuine silence", async () => {
+    const encoder = new TextEncoder();
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const provider = {
+      id: "openrouter",
+      adapter: "openai-compatible" as const,
+      baseUrl: "https://openrouter.example/v1",
+      auth: { apiKey: "key" },
+      models: [
+        {
+          id: "test",
+          provider: "openrouter",
+          displayName: "Test",
+          tokenizer: "o200k" as const,
+          contextWindow: 8192,
+          maxOutputTokens: 4096,
+          reasoning: { efforts: [] },
+          promptCache: { kind: "automatic" as const, shortTtlSeconds: null, longTtlSeconds: null },
+          inputModalities: ["text" as const],
+        },
+      ],
+    };
+
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+      const body = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          const send = (chunk: string) => controller.enqueue(encoder.encode(chunk));
+          for (let i = 0; i < 4; i++) {
+            await wait(30);
+            send(": OPENROUTER ");
+            send("PROCESSING\n\n");
+          }
+          send(
+            'data: {"id":"c1","choices":[{"index":0,"delta":{"content":"alive"},"finish_reason":null}]}\n\n',
+          );
+          send(
+            'data: {"id":"c1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":2}}\n\n',
+          );
+          send("data: [DONE]\n\n");
+          controller.close();
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" },
+      });
+    });
+
+    try {
+      const gateway = createGateway({
+        reasoningLevels: [],
+        attemptStallMs: 75,
+        attemptCeilingMs: 5_000,
+        providers: [provider],
+      });
+      const events = [];
+      for await (const event of gateway.stream({
+        model: "test",
+        promptCacheRetention: "none",
+        messages: [user("hi")],
+      })) {
+        events.push(event);
+      }
+      expect(events.at(-1)).toMatchObject({
+        type: "end",
+        result: {
+          content: [{ type: "text", text: "alive" }],
+          finishReason: "end_turn",
+          usage: { inputTokens: 4, outputTokens: 2 },
+        },
+      });
+
+      // A genuinely silent stream still trips the stall timer.
+      fetcher.mockImplementation(
+        async () =>
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(
+                  encoder.encode(
+                    'data: {"id":"c2","choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}\n\n',
+                  ),
+                );
+              },
+            }),
+            { status: 200, headers: { "content-type": "text/event-stream" } },
+          ),
+      );
+      const stalledEvents = [];
+      for await (const event of gateway.stream({
+        model: "test",
+        promptCacheRetention: "none",
+        messages: [user("hi")],
+      })) {
+        stalledEvents.push(event);
+      }
+      expect(stalledEvents.at(-1)).toMatchObject({
+        type: "error",
+        code: "provider_error",
+        message: "Model stream stalled for 75ms",
+        retryable: true,
+        result: { content: [{ type: "text", text: "partial" }], finishReason: "error" },
+      });
+    } finally {
+      fetcher.mockRestore();
+    }
   });
 });

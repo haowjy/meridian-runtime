@@ -102,10 +102,12 @@ call, and every `result` names the provider and model that produced it.
 Each attempt has an inactivity stall timer and an absolute ceiling timer on one
 derived signal. Every stream event re-arms the stall timer, so a slow model that
 keeps streaming is never killed; the ceiling is a backstop, not the normal end.
-Adapters can also invoke an optional `onProgress` hook from `attempt-stream.ts` for wire-level
-keepalives that emit no canonical event — the Anthropic adapter wraps SSE response bodies in a
-byte-for-byte passthrough `TransformStream` so `event: ping` frames (which `@anthropic-ai/sdk`
-silently drops) re-arm the stall timer during long silent thinking.
+Adapters also invoke an optional `onProgress` hook from `attempt-stream.ts` for wire-level
+liveness that emits no canonical event: `streamProvider` calls it on every provider frame, and
+the SSE adapters (`anthropic`, `openai`, `openai-compatible`) wrap SSE response bodies in a
+byte-for-byte passthrough `TransformStream` (`withSseKeepaliveProgress`) so `event: ping` frames
+and `:` comment keepalives (such as OpenRouter's `: OPENROUTER PROCESSING`) re-arm the stall
+timer even though provider SDKs silently drop them.
 `attemptStallMs` and `attemptCeilingMs` in the gateway config override the defaults in
 `deadline.ts` (`DEFAULT_ATTEMPT_STALL_MS`, `DEFAULT_ATTEMPT_CEILING_MS`); 0
 disables either. A timeout is a retryable provider error. Iterator cleanup
@@ -322,7 +324,9 @@ A provider row declares `projectToolSchema` (copied onto `ModelInfo`; only Anthr
 `anthropicToolSchema` on its tools; the adapter reads the flag and `model.provider`, never a provider id
 literal. Direct Anthropic rejects a root `oneOf` or `anyOf`, so the adapter advertises one object
 envelope carrying each command's purpose, required and allowed fields, and command-tagged descriptions
-generated from the Zod branches; execution validates the unchanged canonical schema. Other providers
+generated from the Zod branches; execution validates the unchanged canonical schema. Every tool on the
+Anthropic adapter sets `eager_input_streaming: true` so large tool arguments stream `input_json_delta`
+incrementally instead of buffering server-side until complete. Other providers
 receive the canonical unions unchanged, and a root `allOf` is refused at tool registration.
 
 `GenerateRequest.maxOutputTokens` overrides the per-call output limit on every adapter
