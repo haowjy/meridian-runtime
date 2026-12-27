@@ -6,10 +6,16 @@
  */
 import type {
   BetaMessageDeltaUsage,
+  BetaRawMessageStreamEvent,
   BetaUsage,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages.js";
 import { expect, it } from "vitest";
-import { mapUsage } from "./stream-collect.js";
+import {
+  buildGenerateResult,
+  createStreamAccumulator,
+  eventsFromAnthropicStreamEvent,
+  mapUsage,
+} from "./stream-collect.js";
 
 it("retains Anthropic input categories when the terminal delta only updates output", () => {
   const initial = mapUsage(
@@ -35,4 +41,30 @@ it("retains Anthropic input categories when the terminal delta only updates outp
   );
 
   expect(terminal).toEqual({ inputTokens: 1_903, outputTokens: 74, cacheReadTokens: 1_792 });
+});
+
+it("keeps finishReason null until message_delta names the stop", () => {
+  const acc = createStreamAccumulator("claude-sonnet-4-6", "anthropic", false);
+  for (const event of [
+    {
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "half" },
+    },
+  ] as BetaRawMessageStreamEvent[]) {
+    [...eventsFromAnthropicStreamEvent(event, acc)];
+  }
+  expect(buildGenerateResult(acc).finishReason).toBeNull();
+
+  [
+    ...eventsFromAnthropicStreamEvent(
+      {
+        type: "message_delta",
+        delta: { stop_reason: "end_turn", stop_sequence: null },
+        usage: { output_tokens: 5 },
+      } as BetaRawMessageStreamEvent,
+      acc,
+    ),
+  ];
+  expect(buildGenerateResult(acc).finishReason).toBe("end_turn");
 });

@@ -54,7 +54,7 @@ interface StreamAccumulator {
   // sometimes across different chunks.
   toolCalls: Map<number, { id?: string; name: string; arguments: string; pendingDeltas: string[] }>;
   usage: Usage;
-  finishReason: FinishReason;
+  finishReason: FinishReason | null;
   model: string;
   provider: string;
 }
@@ -70,7 +70,8 @@ export function createStreamAccumulator(model: string, provider: string): Stream
     reasoningBuffer: "",
     toolCalls: new Map(),
     usage: emptyUsage(),
-    finishReason: "end_turn",
+    // Null until a choice names its finish: a body that ends before it was cut, not finished.
+    finishReason: null,
     model,
     provider,
   };

@@ -74,7 +74,9 @@ error: `attempt-stream.ts` keeps reading until the envelope's `end` (events alre
 still reach the caller) and turns it into the timeout error, carrying the adapter's partial
 `result` (with `finishReason: "error"`) when content or provider usage accumulated, so callers keep
 the visible text and settle billing. It relies on every adapter running in the envelope. A transport error the envelope catches attaches
-the same partial `result`.
+the same partial `result`; when `open()` itself throws an HTTP error before any frame arrives, the error event sets `refusedAtOpen: true`.
+Every stream accumulator starts with `finishReason: null`: if a stream closes normally without an abort or a terminal stop reason,
+the envelope yields a retryable `network_error` carrying the accumulated `result` instead of `end`.
 A stop before an attempt starts, including one during retry backoff, made no call for that attempt
 and ends the stream with no `end` or `error`.
 `ProviderConfig.continuousUsageStats` opts an OpenAI-compatible host (such as DeepInfra / vLLM)
@@ -100,6 +102,10 @@ call, and every `result` names the provider and model that produced it.
 Each attempt has an inactivity stall timer and an absolute ceiling timer on one
 derived signal. Every stream event re-arms the stall timer, so a slow model that
 keeps streaming is never killed; the ceiling is a backstop, not the normal end.
+Adapters can also invoke an optional `onProgress` hook from `attempt-stream.ts` for wire-level
+keepalives that emit no canonical event — the Anthropic adapter wraps SSE response bodies in a
+byte-for-byte passthrough `TransformStream` so `event: ping` frames (which `@anthropic-ai/sdk`
+silently drops) re-arm the stall timer during long silent thinking.
 `attemptStallMs` and `attemptCeilingMs` in the gateway config override the defaults in
 `deadline.ts` (`DEFAULT_ATTEMPT_STALL_MS`, `DEFAULT_ATTEMPT_CEILING_MS`); 0
 disables either. A timeout is a retryable provider error. Iterator cleanup
@@ -235,6 +241,12 @@ prints a console warning (once per client), and the explicit key still wins.
   shared error mapping.
 - No cache mark is sent; `automaticFunctionCalling` and `automaticContinuation` are off, so the
   SDK never loops or re-sends a request behind the gateway's retry layer.
+- `rewriteConstAsEnum` rewrites string/number `const` to single-value `enum` in
+  `parametersJsonSchema` (Gemini ignores `const` there), respecting JSON Schema name-maps and
+  literal-value keywords so a property literally named `"const"` is untouched.
+- Sampling-accident finish reasons (`MALFORMED_FUNCTION_CALL`, `UNEXPECTED_TOOL_CALL`,
+  `MALFORMED_RESPONSE`) yield a retryable `provider_error` with final usage; `promptFeedback.blockReason`
+  yields a non-retryable `content_filtered` error with the block reason, message, and blocked safety ratings.
 
 ## Cache, reasoning and tool schemas
 
@@ -281,8 +293,10 @@ A reasoning model whose row lists no level therefore gets `default` for any requ
 models take no effort parameter on the wire, so sending one would be rejected. This is the one place the
 gateway differs from Mars's `resolveEffort`, which would return the requested level for such a row.
 Adapters translate only where their wire spells a level differently. OpenAI Responses sends
-`reasoning.effort` with `summary: "auto"` (`none` without the summary), and only replays encrypted
-reasoning on an exact provider/model match. `openai-compatible` sends every level as
+`store: false`, `include: ["reasoning.encrypted_content"]`, and `reasoning.effort` with
+`summary: "auto"` (`none` without the summary); it streams `response.reasoning_summary_text.delta`
+(falling back to `item.summary`), replays encrypted reasoning and message `phase` only on an exact
+provider/model match, and preserves interleaved assistant part order. `openai-compatible` sends every level as
 `reasoning_effort`, `none` included, and does not replay reasoning. Gemini sends `thinkingLevel`
 upper-cased and `none` as `thinkingBudget: 0`.
 
@@ -311,8 +325,10 @@ envelope carrying each command's purpose, required and allowed fields, and comma
 generated from the Zod branches; execution validates the unchanged canonical schema. Other providers
 receive the canonical unions unchanged, and a root `allOf` is refused at tool registration.
 
-No request sets an output limit: adapters that require an explicit provider field send the model's
-`maxOutputTokens`, and the others leave the provider default.
+`GenerateRequest.maxOutputTokens` overrides the per-call output limit on every adapter
+(`max_tokens`, `max_output_tokens`, or `maxOutputTokens`). When omitted, adapters that require an
+explicit provider field (Anthropic) send the model's `maxOutputTokens`, and the others leave the
+provider default.
 
 ## Context sizing
 

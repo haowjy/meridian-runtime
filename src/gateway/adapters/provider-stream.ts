@@ -59,10 +59,14 @@ export async function* streamProvider<Frame>(spec: {
     }
   } catch (err) {
     if (!signal?.aborted) {
+      const mapped = mapProviderHttpError(spec.normalizeError?.(err) ?? err, spec.errorPatterns);
+      // Only a provider's answer to the request itself, before any frame, generated nothing.
+      const refusedAtOpen = frames === undefined && mapped.providerError?.status != null;
       const partial = spec.result();
       yield {
         type: "error",
-        ...mapProviderHttpError(spec.normalizeError?.(err) ?? err, spec.errorPatterns),
+        ...mapped,
+        ...(refusedAtOpen ? { refusedAtOpen } : {}),
         ...(hasPartialOutput(partial) ? { result: { ...partial, finishReason: "error" } } : {}),
       };
       return;
@@ -72,5 +76,16 @@ export async function* streamProvider<Frame>(spec: {
     // Every exit closes the SDK stream, as `for await` did: error frame, consumer drop, abort.
     void release(Promise.resolve(frames));
   }
-  yield { type: "end", result: spec.result() };
+  const result = spec.result();
+  if (!signal?.aborted && result.finishReason === null) {
+    yield {
+      type: "error",
+      code: "network_error",
+      message: "the model stream ended before its stop",
+      retryable: true,
+      result,
+    };
+    return;
+  }
+  yield { type: "end", result };
 }

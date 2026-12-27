@@ -228,7 +228,11 @@ export async function* streamWithRetry(
     const startedAt = now();
     const requestStartedAt = new Date().toISOString();
     const iterator = adapter
-      .stream({ ...request, signal: attemptSignal.signal }, model, call)
+      .stream({ ...request, signal: attemptSignal.signal }, model, call, {
+        onProgress: () => {
+          if (!attemptSignal.signal.aborted) attemptSignal.notifyProgress();
+        },
+      })
       [Symbol.asyncIterator]();
     const buffer = new EventBuffer();
     let backpressured = false;

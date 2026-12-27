@@ -126,3 +126,92 @@ describe("streamProvider abort", () => {
     expect(failing.state.returned).toBe(1);
   });
 });
+
+describe("streamProvider cut streams and refusedAtOpen", () => {
+  it("turns a stream that ends without a finish reason into a retryable network_error", async () => {
+    let text = "";
+    const events: StreamEvent[] = [];
+    for await (const event of streamProvider<string>({
+      start: START,
+      signal: undefined,
+      open: async () =>
+        (async function* () {
+          yield "partial";
+        })(),
+      events: function* (frame) {
+        text += frame;
+        yield { type: "text.delta", text: frame };
+      },
+      result: () => ({
+        content: text ? [{ type: "text", text }] : [],
+        toolCalls: [],
+        finishReason: null,
+        usage: { inputTokens: 0, outputTokens: 0 },
+        model: "m",
+        provider: "p",
+      }),
+    })) {
+      events.push(event);
+    }
+
+    expect(events.at(-1)).toMatchObject({
+      type: "error",
+      code: "network_error",
+      message: "the model stream ended before its stop",
+      retryable: true,
+      result: {
+        content: [{ type: "text", text: "partial" }],
+        finishReason: null,
+      },
+    });
+  });
+
+  it("sets refusedAtOpen only when open() fails with an HTTP status", async () => {
+    const collect = async (
+      open: () => Promise<AsyncIterable<string>>,
+    ): Promise<StreamEvent | undefined> => {
+      let last: StreamEvent | undefined;
+      for await (const event of streamProvider<string>({
+        start: START,
+        signal: undefined,
+        open,
+        events: function* () {},
+        result: () => ({
+          content: [],
+          toolCalls: [],
+          finishReason: null,
+          usage: { inputTokens: 0, outputTokens: 0 },
+          model: "m",
+          provider: "p",
+        }),
+      })) {
+        last = event;
+      }
+      return last;
+    };
+
+    const httpOpen = await collect(async () => {
+      throw Object.assign(new Error("rate limited"), { status: 429 });
+    });
+    expect(httpOpen).toMatchObject({
+      type: "error",
+      code: "rate_limited",
+      refusedAtOpen: true,
+    });
+
+    const networkOpen = await collect(async () => {
+      throw new TypeError("fetch failed");
+    });
+    expect(networkOpen).toMatchObject({ type: "error", code: "network_error" });
+    expect("refusedAtOpen" in (networkOpen ?? {})).toBe(false);
+
+    const midStream = await collect(async () =>
+      (async function* () {
+        yield "a";
+        throw Object.assign(new Error("upstream reset"), { status: 502 });
+      })(),
+    );
+    expect(midStream).toMatchObject({ type: "error", code: "server_error" });
+    expect("refusedAtOpen" in (midStream ?? {})).toBe(false);
+  });
+});

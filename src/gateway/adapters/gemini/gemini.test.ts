@@ -12,8 +12,12 @@ import type { GenerateContentResponse } from "@google/genai";
 import { describe, expect, it } from "vitest";
 import type { MediaPart, ModelInfo, ResolvedCall } from "../../domain/index.js";
 import { assistant, text, toolResult, user } from "../../helpers/messages.js";
-import { toGeminiParams } from "./request-map.js";
-import { createStreamAccumulator, eventsFromGeminiChunk } from "./stream-collect.js";
+import { rewriteConstAsEnum, toGeminiParams } from "./request-map.js";
+import {
+  buildGenerateResult,
+  createStreamAccumulator,
+  eventsFromGeminiChunk,
+} from "./stream-collect.js";
 
 const CALL: ResolvedCall = { cacheTtlSeconds: null, longCacheWrites: false, reasoning: "default" };
 const target = (
@@ -121,6 +125,72 @@ describe("Gemini request mapping", () => {
       parts(issued, "gemini-3-y"),
     );
   });
+
+  it("forwards maxOutputTokens only when provided", () => {
+    const omitted = toGeminiParams(
+      { promptCacheRetention: "none", messages: [user("hi")] },
+      target("gemini-3-x"),
+      CALL,
+    );
+    expect("maxOutputTokens" in omitted.config).toBe(false);
+
+    const limited = toGeminiParams(
+      { promptCacheRetention: "none", maxOutputTokens: 321, messages: [user("hi")] },
+      target("gemini-3-x"),
+      CALL,
+    );
+    expect(limited.config.maxOutputTokens).toBe(321);
+  });
+
+  it("rewrites string/number const to single-value enum without touching name-maps or literal values", () => {
+    const inputSchema = {
+      type: "object",
+      properties: {
+        kind: { type: "string", const: "scan" },
+        version: { type: "number", const: 2 },
+        const: { type: "string", description: "a user property literally named const" },
+        alreadyEnum: { type: "string", const: "a", enum: ["a", "b"] },
+        boolConst: { type: "boolean", const: true },
+        nested: {
+          anyOf: [{ type: "object", properties: { tag: { const: "v1" } } }],
+        },
+        withDefault: { type: "object", default: { const: "literal-default" } },
+      },
+      $defs: {
+        const: { type: "object", properties: { mode: { const: "fast" } } },
+      },
+    };
+    const { config } = toGeminiParams(
+      {
+        promptCacheRetention: "none",
+        messages: [user("go")],
+        tools: [{ type: "function", name: "run", description: "run", inputSchema }],
+      },
+      target("gemini-3-x"),
+      CALL,
+    );
+    const decl = (
+      config.tools?.[0] as { functionDeclarations?: Array<{ parametersJsonSchema?: unknown }> }
+    )?.functionDeclarations?.[0];
+    expect(decl?.parametersJsonSchema).toEqual({
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["scan"] },
+        version: { type: "number", enum: [2] },
+        const: { type: "string", description: "a user property literally named const" },
+        alreadyEnum: { type: "string", const: "a", enum: ["a", "b"] },
+        boolConst: { type: "boolean", const: true },
+        nested: {
+          anyOf: [{ type: "object", properties: { tag: { enum: ["v1"] } } }],
+        },
+        withDefault: { type: "object", default: { const: "literal-default" } },
+      },
+      $defs: {
+        const: { type: "object", properties: { mode: { enum: ["fast"] } } },
+      },
+    });
+    expect(rewriteConstAsEnum({ type: "string" })).toEqual({ type: "string" });
+  });
 });
 
 describe("Gemini stream folding", () => {
@@ -172,5 +242,67 @@ describe("Gemini stream folding", () => {
         },
       },
     ]);
+  });
+
+  it("keeps finishReason null until a candidate names a concrete stop", () => {
+    const cut = fold(
+      { candidates: [{ content: { parts: [{ text: "half" }] } }] },
+      { candidates: [{ finishReason: "FINISH_REASON_UNSPECIFIED" }] },
+    );
+    expect(buildGenerateResult(cut.acc).finishReason).toBeNull();
+
+    const done = fold({
+      candidates: [{ content: { parts: [{ text: "ok" }] }, finishReason: "STOP" }],
+    });
+    expect(buildGenerateResult(done.acc).finishReason).toBe("end_turn");
+  });
+
+  it.each(["MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "MALFORMED_RESPONSE"])(
+    "yields a retryable provider_error with usage for %s",
+    (finishReason) => {
+      const { events } = fold({
+        usageMetadata: { promptTokenCount: 12, candidatesTokenCount: 4, totalTokenCount: 16 },
+        candidates: [{ finishReason, finishMessage: "bad syntax" }],
+      });
+      expect(events.at(-1)).toMatchObject({
+        type: "error",
+        code: "provider_error",
+        message: `Gemini finished with ${finishReason}: bad syntax`,
+        retryable: true,
+        result: {
+          finishReason: "error",
+          usage: { inputTokens: 12, outputTokens: 4 },
+        },
+      });
+    },
+  );
+
+  it("surfaces promptFeedback.blockReason as a non-retryable content_filtered error", () => {
+    const { events } = fold({
+      usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 0, totalTokenCount: 20 },
+      promptFeedback: {
+        blockReason: "SAFETY",
+        blockReasonMessage: "Prompt violated safety policy",
+        safetyRatings: [
+          { category: "HARM_CATEGORY_DANGEROUS_CONTENT", probability: "HIGH", blocked: true },
+          { category: "HARM_CATEGORY_HARASSMENT", probability: "NEGLIGIBLE", blocked: false },
+        ],
+      },
+    });
+    expect(events.at(-1)).toMatchObject({
+      type: "error",
+      code: "content_filtered",
+      retryable: false,
+      result: {
+        finishReason: "error",
+        usage: { inputTokens: 20, outputTokens: 0 },
+      },
+    });
+    const errorEvent = events.at(-1);
+    if (errorEvent?.type !== "error") throw new Error("expected error event");
+    expect(errorEvent.message).toContain("SAFETY");
+    expect(errorEvent.message).toContain("Prompt violated safety policy");
+    expect(errorEvent.message).toContain("HARM_CATEGORY_DANGEROUS_CONTENT (HIGH)");
+    expect(errorEvent.message).not.toContain("HARM_CATEGORY_HARASSMENT");
   });
 });

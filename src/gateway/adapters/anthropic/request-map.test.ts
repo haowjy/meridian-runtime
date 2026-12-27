@@ -383,4 +383,21 @@ describe("Anthropic prompt-cache marks", () => {
     expect(params.system).toBe("Static\n\nDynamic");
     expect(JSON.stringify(params)).not.toContain("cache_control");
   });
+
+  it("overrides max_tokens with request.maxOutputTokens when set and falls back to model.maxOutputTokens", () => {
+    const model = { id: "claude-sonnet-4-6", maxOutputTokens: 8192 };
+    const defaultParams = toParams(
+      { promptCacheRetention: "none", messages: [user("hi")] },
+      model,
+      "anthropic",
+    );
+    expect(defaultParams.max_tokens).toBe(8192);
+
+    const limitedParams = toParams(
+      { promptCacheRetention: "none", maxOutputTokens: 512, messages: [user("hi")] },
+      model,
+      "anthropic",
+    );
+    expect(limitedParams.max_tokens).toBe(512);
+  });
 });

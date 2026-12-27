@@ -11,6 +11,12 @@
  */
 import type { GenerateRequest, ModelInfo, ResolvedCall, StreamEvent } from "../domain/index.js";
 
+/** Optional per-attempt hooks supplied by the gateway driver to an adapter. */
+export interface ProviderAdapterStreamOptions {
+  /** Called when the wire signals liveness without emitting a canonical event (e.g. Anthropic SSE ping). */
+  onProgress?: () => void;
+}
+
 /**
  * Internal — adapters implement one streaming primitive. `call` carries the
  * per-call decisions the gateway core made for the routed model (cache lifetime,
@@ -22,5 +28,6 @@ export interface ProviderAdapter {
     request: GenerateRequest,
     model: ModelInfo,
     call: ResolvedCall,
+    options?: ProviderAdapterStreamOptions,
   ): AsyncIterable<StreamEvent>;
 }

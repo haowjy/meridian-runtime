@@ -110,8 +110,8 @@ function textFromParts(parts: readonly { type: string }[]): string {
 
 type ResponseInputItem = OpenAI.Responses.ResponseInputItem;
 
-function matchesReasoningOrigin(
-  part: Extract<ContentPart, { type: "reasoning" }>,
+function matchesProviderOrigin(
+  part: Extract<ContentPart, { type: "reasoning" | "text" }>,
   targetProviderId: string,
   targetModelId: string,
 ) {
@@ -124,7 +124,7 @@ function mapReasoningPartToResponseInput(
   targetProviderId: string,
   targetModelId: string,
 ): ResponseInputItem | null {
-  if (!matchesReasoningOrigin(part, targetProviderId, targetModelId)) return null;
+  if (!matchesProviderOrigin(part, targetProviderId, targetModelId)) return null;
 
   const openai = part.providerOptions?.openai;
   const itemId = openai?.itemId;
@@ -142,34 +142,6 @@ function mapReasoningPartToResponseInput(
 function mapMessage(message: Message, wire: ModelInfo["wire"]): ResponseInputItem | null {
   // System messages are handled via `instructions` param
   if (message.role === "system") return null;
-
-  // Tool result → function_call_output
-  if (message.role === "tool") {
-    const result = message.content.find((p) => p.type === "tool_result");
-    if (result) {
-      const hasMedia = result.content.some((p) => p.type === "media");
-      return {
-        type: "function_call_output",
-        call_id: result.toolCallId,
-        output: hasMedia
-          ? result.content
-              .map((p) => mapContentPartToResponseInput(p, wire))
-              .filter((p) => p !== null)
-          : textFromParts(result.content),
-      } as any;
-    }
-    return null;
-  }
-
-  // Assistant messages with tool calls → function_call items
-  if (message.role === "assistant") {
-    const toolUses = message.content.filter((p) => p.type === "tool_use");
-    if (toolUses.length > 0) {
-      // Return an array would be better but the SDK expects single items
-      // We'll handle this by flattening in the caller
-      // For now, return the message + tool calls will be handled separately
-    }
-  }
 
   const role = message.role;
 
@@ -211,35 +183,43 @@ function flattenAssistantToolCalls(
 
   for (const message of messages) {
     if (message.role === "assistant") {
-      const toolUses = message.content.filter((p) => p.type === "tool_use");
-      for (const reasoning of message.content.filter((p) => p.type === "reasoning")) {
-        const mapped = mapReasoningPartToResponseInput(reasoning, targetProviderId, targetModelId);
-        if (mapped) items.push(mapped);
-      }
-
-      // Emit message content first (text parts)
-      const textContent = message.content.filter((p) => p.type === "text");
-      if (textContent.length > 0 || toolUses.length === 0) {
-        const mapped = mapMessage(
-          {
-            ...message,
-            content: textContent.length > 0 ? textContent : message.content,
-          },
-          wire,
-        );
-        if (mapped) items.push(mapped);
-      }
-
-      // Emit tool calls as separate function_call items
-      for (const tu of toolUses) {
-        if (tu.type === "tool_use") {
+      for (const part of message.content) {
+        if (part.type === "reasoning") {
+          const mapped = mapReasoningPartToResponseInput(part, targetProviderId, targetModelId);
+          if (mapped) items.push(mapped);
+        } else if (part.type === "text") {
+          if (part.text.length === 0) continue;
+          const phase = matchesProviderOrigin(part, targetProviderId, targetModelId)
+            ? part.providerOptions?.openai?.phase
+            : undefined;
+          items.push({
+            role: "assistant",
+            content: part.text,
+            type: "message",
+            ...(typeof phase === "string" && phase.length > 0 ? { phase } : {}),
+          } as any);
+        } else if (part.type === "tool_use") {
           items.push({
             type: "function_call",
-            call_id: tu.toolCallId,
-            name: tu.toolName,
-            arguments: JSON.stringify(tu.input),
+            call_id: part.toolCallId,
+            name: part.toolName,
+            arguments: JSON.stringify(part.input),
           } as any);
         }
+      }
+    } else if (message.role === "tool") {
+      for (const result of message.content) {
+        if (result.type !== "tool_result") continue;
+        const hasMedia = result.content.some((p) => p.type === "media");
+        items.push({
+          type: "function_call_output",
+          call_id: result.toolCallId,
+          output: hasMedia
+            ? result.content
+                .map((p) => mapContentPartToResponseInput(p, wire))
+                .filter((p) => p !== null)
+            : textFromParts(result.content),
+        } as any);
       }
     } else {
       const mapped = mapMessage(message, wire);
@@ -323,6 +303,10 @@ export function toOpenAIResponsesParams(
     model: model.providerModelId ?? modelId,
     input,
     stream: true,
+    store: false,
+    ...(request.maxOutputTokens === undefined
+      ? {}
+      : { max_output_tokens: request.maxOutputTokens }),
     include: ["reasoning.encrypted_content" as const],
     ...(instructions ? { instructions } : {}),
     ...(mapTools(request.tools) ? { tools: mapTools(request.tools) } : {}),
