@@ -186,12 +186,9 @@ export function createDirectReader(opts: DirectReaderOptions, now: () => number)
           : { kind: "page", ...page, finalUrl };
       }
       if (!text.trim()) return { kind: "no_text", finalUrl };
-      return {
-        kind: "page",
-        markdown: text,
-        finalUrl,
-        readAs: kind === "markdown" ? "site_markdown" : "plain_text",
-      };
+      return kind === "markdown"
+        ? { kind: "page", markdown: text, finalUrl, readAs: "site_markdown" }
+        : { kind: "page", markdown: text, finalUrl, readAs: "plain_text", mediaType };
     } catch (cause) {
       const finalUrl = target.href;
       if (signal?.aborted) return { kind: "aborted", finalUrl };

@@ -52,8 +52,21 @@ export type ReadOutcome =
       markdown: string;
       title?: string;
       finalUrl: string;
-      readAs: "site_markdown" | "plain_text" | "main" | "whole" | "rendered";
+      readAs: "site_markdown" | "main" | "whole" | "rendered";
       provider?: string;
+    }
+  /**
+   * Text that isn't Markdown or HTML, such as JSON, CSV or source code, exactly as the site sent
+   * it. `markdown` holds that text, and `mediaType` is the type the site declared.
+   */
+  | {
+      kind: "page";
+      markdown: string;
+      title?: undefined;
+      finalUrl: string;
+      readAs: "plain_text";
+      mediaType: string;
+      provider?: undefined;
     }
   | { kind: "file"; bytes: Uint8Array; mediaType: string; finalUrl: string; filename?: string }
   | { kind: "unsupported"; mediaType: string; finalUrl: string }
