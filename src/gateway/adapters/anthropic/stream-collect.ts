@@ -63,7 +63,7 @@ interface StreamAccumulator {
   usage: Usage;
   /** True once `message_delta` delivered final cumulative output usage. */
   sawFinalUsage: boolean;
-  finishReason: FinishReason;
+  finishReason: FinishReason | null;
   model: string;
   provider: string;
 }
@@ -101,7 +101,8 @@ export function createStreamAccumulator(
     toolCalls: new Map(),
     usage: emptyUsage(),
     sawFinalUsage: false,
-    finishReason: "end_turn",
+    // Null until `message_delta` names the stop: a body that ends before it was cut, not finished.
+    finishReason: null,
     model,
     provider,
   };

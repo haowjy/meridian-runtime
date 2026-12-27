@@ -95,30 +95,38 @@ function hasContent(
   return content.length > 0;
 }
 
-function mapToolMessage(message: Message): ChatMessage | null {
-  const result = message.content.find((p) => p.type === "tool_result");
-  if (!result) return null;
-  const text = textFromParts(result.content);
-  const hasMedia = result.content.some((p) => p.type === "media");
-  return {
-    role: "tool",
-    tool_call_id: result.toolCallId,
-    content: text.length > 0 || !hasMedia ? text : "(attachments follow)",
-  };
+function mapToolMessages(message: Extract<Message, { role: "tool" }>): ChatMessage[] {
+  const mapped: ChatMessage[] = [];
+  for (const result of message.content) {
+    if (result.type !== "tool_result") continue;
+    const text = textFromParts(result.content);
+    const hasMedia = result.content.some((p) => p.type === "media");
+    mapped.push({
+      role: "tool",
+      tool_call_id: result.toolCallId,
+      content: text.length > 0 || !hasMedia ? text : "(attachments follow)",
+    });
+  }
+  return mapped;
 }
 
 /** The user message that carries a run of tool messages' media, or null when they had none. */
-function toolMediaMessage(run: Message[], target: MediaTarget): ChatMessage | null {
+function toolMediaMessage(
+  run: Array<Extract<Message, { role: "tool" }>>,
+  target: MediaTarget,
+): ChatMessage | null {
   const content: ChatContentPart[] = [];
   for (const message of run) {
-    const result = message.content.find((p) => p.type === "tool_result");
-    const media = result?.content.filter((p) => p.type === "media") ?? [];
-    if (!result || media.length === 0) continue;
-    content.push({
-      type: "text",
-      text: `Attachments from the result of tool call ${result.toolCallId}:`,
-    });
-    for (const part of media) content.push(mapMedia(part, target));
+    for (const result of message.content) {
+      if (result.type !== "tool_result") continue;
+      const media = result.content.filter((p) => p.type === "media");
+      if (media.length === 0) continue;
+      content.push({
+        type: "text",
+        text: `Attachments from the result of tool call ${result.toolCallId}:`,
+      });
+      for (const part of media) content.push(mapMedia(part, target));
+    }
   }
   return content.length > 0 ? { role: "user", content } : null;
 }
@@ -132,12 +140,13 @@ function mapMessages(messages: Message[], target: MediaTarget): ChatMessage[] {
       if (next) mapped.push(next);
       continue;
     }
-    const run: Message[] = [];
-    while (i < messages.length && messages[i].role === "tool") run.push(messages[i++]);
+    const run: Array<Extract<Message, { role: "tool" }>> = [];
+    while (i < messages.length && messages[i].role === "tool") {
+      run.push(messages[i++] as Extract<Message, { role: "tool" }>);
+    }
     i--;
     for (const message of run) {
-      const next = mapToolMessage(message);
-      if (next) mapped.push(next);
+      mapped.push(...mapToolMessages(message));
     }
     const media = toolMediaMessage(run, target);
     if (media) mapped.push(media);
@@ -148,14 +157,12 @@ function mapMessages(messages: Message[], target: MediaTarget): ChatMessage[] {
 /**
  * Map a canonical Message to a Chat Completions message param.
  *
- * Role mapping: tool → Chat Completions `tool` role with tool_call_id;
- * assistant with tool_use parts → assistant with tool_calls array;
+ * Role mapping: assistant with tool_use parts → assistant with tool_calls array;
  * other roles pass through directly. Messages with empty content are
  * filtered out (null return).
  */
 function mapMessage(message: Message, target: MediaTarget): ChatMessage | null {
   if (message.role === "system") return mapSystemMessage(message);
-  if (message.role === "tool") return mapToolMessage(message);
 
   if (message.role === "assistant") {
     const toolUses = message.content.filter((p) => p.type === "tool_use");
@@ -228,6 +235,7 @@ export function toOpenAIChatCompletionParams(
     tools: mapTools(request.tools),
     reasoning_effort: mapReasoningEffort(call.reasoning),
     stream: true,
+    ...(request.maxOutputTokens === undefined ? {} : { max_tokens: request.maxOutputTokens }),
     stream_options: (options?.continuousUsageStats
       ? { include_usage: true, continuous_usage_stats: true }
       : {

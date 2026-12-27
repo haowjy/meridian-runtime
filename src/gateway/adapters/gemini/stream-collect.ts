@@ -29,7 +29,7 @@ import { assertValidUsage, type Usage } from "../../shapes/index.js";
 export interface StreamAccumulator {
   content: ContentPart[];
   usage: Usage;
-  finishReason: FinishReason;
+  finishReason: FinishReason | null;
   model: string;
   provider: string;
 }
@@ -41,17 +41,25 @@ export function createStreamAccumulator(
   return {
     content: [],
     usage: { inputTokens: 0, outputTokens: 0 },
-    finishReason: "end_turn",
+    // Null until a candidate names its finish: a stream that ends before one was cut, not finished.
+    finishReason: null,
     model: model.id,
     provider,
   };
 }
 
-/** Gemini's finish reasons that mean the output was cut or refused; everything else is a normal stop. */
+/** Sampling accidents that retrying can clear, not content refusals. */
+const RETRYABLE_FINISH_REASONS = new Set([
+  "MALFORMED_FUNCTION_CALL",
+  "UNEXPECTED_TOOL_CALL",
+  "MALFORMED_RESPONSE",
+]);
+
+/** Gemini's finish reason in the canonical one: a normal stop, a cut or a refusal; undefined while the stream goes on. */
 function mapFinishReason(reason: string | undefined): FinishReason | undefined {
-  if (reason === undefined || reason === "STOP" || reason === "FINISH_REASON_UNSPECIFIED") {
-    return undefined;
-  }
+  // Unspecified names no stop, so it leaves the finish open, as no reason does.
+  if (reason === undefined || reason === "FINISH_REASON_UNSPECIFIED") return undefined;
+  if (reason === "STOP") return "end_turn";
   return reason === "MAX_TOKENS" || reason === "CONTINUATION" ? "max_tokens" : "error";
 }
 
@@ -135,13 +143,45 @@ export function* eventsFromGeminiChunk(
       yield { type: "usage", usage };
     }
   }
-  // A blocked prompt comes with no candidate at all.
-  if (chunk.promptFeedback?.blockReason) acc.finishReason = "error";
+  // A blocked prompt comes with no candidate at all; ignore the proto unspecified sentinel.
+  const blockReason = chunk.promptFeedback?.blockReason;
+  if (blockReason && blockReason !== "BLOCKED_REASON_UNSPECIFIED") {
+    acc.finishReason = "error";
+    const { blockReasonMessage, safetyRatings } = chunk.promptFeedback ?? {};
+    const blockedRatings = (safetyRatings ?? [])
+      .filter((rating) => rating.blocked && rating.category)
+      .map((rating) =>
+        rating.probability ? `${rating.category} (${rating.probability})` : rating.category,
+      );
+    const details = [
+      `Gemini blocked the prompt (${blockReason})`,
+      blockReasonMessage,
+      blockedRatings.length > 0 ? `safety ratings: ${blockedRatings.join(", ")}` : undefined,
+    ].filter((part): part is string => Boolean(part));
+    yield {
+      type: "error",
+      code: "content_filtered",
+      message: details.join(": "),
+      retryable: false,
+      result: buildGenerateResult(acc),
+    };
+    return;
+  }
   const candidate = chunk.candidates?.[0];
   if (!candidate) return;
   for (const part of candidate.content?.parts ?? []) yield* eventsFromPart(part, acc);
   const reason = mapFinishReason(candidate.finishReason);
   if (reason) acc.finishReason = reason;
+  if (candidate.finishReason && RETRYABLE_FINISH_REASONS.has(candidate.finishReason)) {
+    const detail = candidate.finishMessage ? `: ${candidate.finishMessage}` : "";
+    yield {
+      type: "error",
+      code: "provider_error",
+      message: `Gemini finished with ${candidate.finishReason}${detail}`,
+      retryable: true,
+      result: buildGenerateResult(acc),
+    };
+  }
 }
 
 export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {

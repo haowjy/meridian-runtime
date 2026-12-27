@@ -489,7 +489,7 @@ export function toAnthropicMessageParams(
 
   return {
     model: model.providerModelId ?? model.id,
-    max_tokens: model.maxOutputTokens,
+    max_tokens: request.maxOutputTokens ?? model.maxOutputTokens,
     messages: wireMessages,
     stream: true,
     ...(system !== undefined ? { system } : {}),

@@ -242,6 +242,8 @@ export interface GenerateRequest {
   model?: string;
   messages: Message[];
   tools?: Tool[];
+  /** Per-call output token limit; omitted calls keep their previous provider defaults. */
+  maxOutputTokens?: number;
   /** A level name (`GatewayConfig.reasoningLevels`); absent means the model's own default. See `resolveReasoning`. */
   reasoning?: string;
   signal?: AbortSignal;
@@ -342,6 +344,8 @@ export type StreamEvent =
       retryAfterMs?: number;
       /** Present when the provider answered; absent for network, timeout, and local failures. */
       providerError?: ProviderErrorResponse;
+      /** True when the provider refused the request itself, before any stream opened: nothing was generated. */
+      refusedAtOpen?: boolean;
     };
 
 /**

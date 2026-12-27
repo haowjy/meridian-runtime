@@ -178,6 +178,90 @@ function mapContents(messages: Message[], target: Target, skipValidator: boolean
   return contents;
 }
 
+/** JSON Schema keywords whose values are maps of user-chosen names to subschemas, not schemas themselves. */
+const SCHEMA_NAME_MAPS = new Set([
+  "properties",
+  "patternProperties",
+  "$defs",
+  "definitions",
+  "dependentSchemas",
+  "dependencies",
+]);
+
+/** JSON Schema keywords whose values are literal data rather than nested schemas. */
+const LITERAL_VALUE_KEYS = new Set(["enum", "const", "default", "examples"]);
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function rewriteSchemaNameMap(map: Record<string, unknown>): Record<string, unknown> {
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(map)) {
+    // In draft-07 `dependencies`, a value can be a string[] (property dependency) or a schema object.
+    const next = isPlainRecord(value) ? rewriteConstAsEnum(value) : value;
+    if (next !== value) changed = true;
+    out[key] = next;
+  }
+  return changed ? out : map;
+}
+
+/**
+ * Gemini ignores JSON Schema `const` in `parametersJsonSchema` but honors single-value `enum`.
+ * Rewrites string/number `const` to `enum: [const]` when `enum` is absent, while respecting
+ * name-maps (`properties`, `$defs`, etc.) so a property literally named `"const"` is untouched.
+ */
+export function rewriteConstAsEnum(schema: Record<string, unknown>): Record<string, unknown> {
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  const rewriteConst =
+    "const" in schema &&
+    schema.enum === undefined &&
+    (typeof schema.const === "string" || typeof schema.const === "number");
+
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === "const" && rewriteConst) {
+      out.enum = [value];
+      changed = true;
+      continue;
+    }
+    if (key === "enum" && rewriteConst) continue;
+    if (LITERAL_VALUE_KEYS.has(key)) {
+      out[key] = value;
+      continue;
+    }
+    if (SCHEMA_NAME_MAPS.has(key) && isPlainRecord(value)) {
+      const next = rewriteSchemaNameMap(value);
+      if (next !== value) changed = true;
+      out[key] = next;
+      continue;
+    }
+    if (Array.isArray(value)) {
+      let arrChanged = false;
+      const nextArr = value.map((item) => {
+        if (isPlainRecord(item)) {
+          const nextItem = rewriteConstAsEnum(item);
+          if (nextItem !== item) arrChanged = true;
+          return nextItem;
+        }
+        return item;
+      });
+      if (arrChanged) changed = true;
+      out[key] = arrChanged ? nextArr : value;
+      continue;
+    }
+    if (isPlainRecord(value)) {
+      const next = rewriteConstAsEnum(value);
+      if (next !== value) changed = true;
+      out[key] = next;
+      continue;
+    }
+    out[key] = value;
+  }
+  return changed ? out : schema;
+}
+
 function mapTools(tools: Tool[] | undefined): GenerateContentConfig["tools"] {
   if (!tools?.length) return undefined;
   return [
@@ -185,7 +269,7 @@ function mapTools(tools: Tool[] | undefined): GenerateContentConfig["tools"] {
       functionDeclarations: tools.map((tool) => ({
         name: tool.name,
         description: tool.description,
-        parametersJsonSchema: tool.inputSchema,
+        parametersJsonSchema: rewriteConstAsEnum(tool.inputSchema),
       })),
     },
   ];
@@ -227,6 +311,9 @@ export function toGeminiParams(
     config: {
       ...(system ? { systemInstruction: system } : {}),
       tools: mapTools(request.tools),
+      ...(request.maxOutputTokens === undefined
+        ? {}
+        : { maxOutputTokens: request.maxOutputTokens }),
       thinkingConfig: mapThinking(call.reasoning),
       // The gateway owns the loop and the request count: no SDK tool loop, no re-sent requests.
       automaticFunctionCalling: { disable: true },

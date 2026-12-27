@@ -48,6 +48,7 @@ interface StreamAccumulator {
   // turn. Keeping one buffer per `output_index` preserves text blocks that are
   // separated by reasoning/tool-use blocks instead of merging all text together.
   textPartsByOutputIndex: Map<number, string>;
+  messagePhaseByOutputIndex: Map<number, string>;
   // Reasoning events may refer to either a stable output item ID (`item_id`) or
   // only the item's position (`output_index`). Both maps point at the same entry
   // so deltas, done events, and completed-output snapshots converge.
@@ -71,7 +72,7 @@ interface StreamAccumulator {
   toolCallsByItemId: Map<string, ToolCallEntry>;
   toolCallsByOutputIndex: Map<number, ToolCallEntry>;
   usage: Usage;
-  finishReason: FinishReason;
+  finishReason: FinishReason | null;
   model: string;
   provider: string;
 }
@@ -86,6 +87,7 @@ interface ReasoningItemEntry {
   // OpenAI can return encrypted reasoning content; the gateway preserves it in
   // providerOptions so future requests can replay the reasoning item statelessly.
   encrypted?: string;
+  summaryIndex?: number;
 }
 
 interface ToolCallEntry {
@@ -118,16 +120,28 @@ export function createStreamAccumulator(
     longCacheWrites,
     contentParts: [],
     textPartsByOutputIndex: new Map(),
+    messagePhaseByOutputIndex: new Map(),
     reasoningItems: new Map(),
     reasoningItemsByOutputIndex: new Map(),
     toolCalls: new Map(),
     toolCallsByItemId: new Map(),
     toolCallsByOutputIndex: new Map(),
     usage: emptyUsage(),
-    finishReason: "end_turn",
+    // Null until the terminal event names the status: a body that ends before it was cut, not finished.
+    finishReason: null,
     model,
     provider,
   };
+}
+
+function rememberMessagePhase(
+  acc: StreamAccumulator,
+  item: { phase?: unknown },
+  outputIndex: number,
+): void {
+  if (typeof item.phase === "string" && item.phase.length > 0) {
+    acc.messagePhaseByOutputIndex.set(outputIndex, item.phase);
+  }
 }
 
 function rememberReasoningItemEntry(acc: StreamAccumulator, entry: ReasoningItemEntry): void {
@@ -149,6 +163,19 @@ function findReasoningItemEntry(
   );
 }
 
+function ensureReasoningItemEntry(
+  acc: StreamAccumulator,
+  params: { itemId?: string; outputIndex: number },
+): ReasoningItemEntry {
+  const entry = findReasoningItemEntry(acc, params) ?? {
+    outputIndex: params.outputIndex,
+    text: "",
+  };
+  if (params.itemId) entry.itemId = params.itemId;
+  entry.outputIndex = params.outputIndex;
+  return entry;
+}
+
 function rememberReasoningOutputItem(
   acc: StreamAccumulator,
   item: OpenAI.Responses.ResponseReasoningItem,
@@ -157,16 +184,15 @@ function rememberReasoningOutputItem(
   // `response.output_item.*` and the completed response output can carry
   // metadata (notably encrypted_content) without carrying the full accumulated
   // text. Merge metadata into any entry created earlier by reasoning deltas.
-  const entry = findReasoningItemEntry(acc, {
-    itemId: item.id,
-    outputIndex,
-  }) ?? {
-    outputIndex,
-    text: "",
-  };
-  entry.itemId = item.id;
-  entry.outputIndex = outputIndex;
+  const entry = ensureReasoningItemEntry(acc, { itemId: item.id, outputIndex });
   if (item.encrypted_content) entry.encrypted = item.encrypted_content;
+  if (entry.text === "" && Array.isArray(item.summary)) {
+    const summary = item.summary
+      .map((part) => (typeof part?.text === "string" ? part.text : ""))
+      .filter((text) => text.length > 0)
+      .join("\n\n");
+    if (summary) entry.text = summary;
+  }
   rememberReasoningItemEntry(acc, entry);
 }
 
@@ -289,6 +315,31 @@ export function* eventsFromResponseStreamEvent(
       break;
     }
 
+    case "response.reasoning_summary_text.delta": {
+      const text = typeof event.delta === "string" ? event.delta : "";
+      if (text) {
+        const entry = ensureReasoningItemEntry(acc, {
+          itemId: event.item_id,
+          outputIndex: event.output_index,
+        });
+        const chunk =
+          entry.summaryIndex !== undefined &&
+          event.summary_index !== entry.summaryIndex &&
+          entry.text.length > 0
+            ? `\n\n${text}`
+            : text;
+        entry.summaryIndex = event.summary_index;
+        entry.text += chunk;
+        rememberReasoningItemEntry(acc, entry);
+        yield {
+          type: "reasoning.delta",
+          text: chunk,
+          partIndex: event.output_index,
+        };
+      }
+      break;
+    }
+
     case "response.reasoning_text.delta": {
       // OpenAI SDK v6 exposes reasoning text as its own stream family. Keep the
       // object fallback because older recorded/mock events used `{ text }` deltas
@@ -303,16 +354,10 @@ export function* eventsFromResponseStreamEvent(
         // Reasoning deltas carry both `item_id` and `output_index` when the
         // provider knows them. The helper lets this delta merge with metadata
         // learned from output-item events in either order.
-        const entry = findReasoningItemEntry(acc, {
+        const entry = ensureReasoningItemEntry(acc, {
           itemId: event.item_id,
           outputIndex: event.output_index,
-        }) ?? {
-          itemId: event.item_id,
-          outputIndex: event.output_index,
-          text: "",
-        };
-        entry.itemId = event.item_id;
-        entry.outputIndex = event.output_index;
+        });
         entry.text += text;
         rememberReasoningItemEntry(acc, entry);
         yield {
@@ -367,6 +412,9 @@ export function* eventsFromResponseStreamEvent(
 
     case "response.output_item.added": {
       const item = event.item;
+      if (item.type === "message") {
+        rememberMessagePhase(acc, item as { phase?: unknown }, event.output_index);
+      }
       if (item.type === "reasoning") {
         // Reasoning item metadata can precede or follow reasoning.delta text.
         rememberReasoningOutputItem(acc, item, event.output_index);
@@ -410,6 +458,9 @@ export function* eventsFromResponseStreamEvent(
 
     case "response.output_item.done": {
       const item = event.item;
+      if (item.type === "message") {
+        rememberMessagePhase(acc, item as { phase?: unknown }, event.output_index);
+      }
       if (item.type === "reasoning") {
         // Done events can be the last chance to observe reasoning metadata.
         rememberReasoningOutputItem(acc, item, event.output_index);
@@ -472,6 +523,16 @@ export function* eventsFromResponseStreamEvent(
         acc.usage = mapUsage(response.usage, acc.longCacheWrites);
         yield { type: "usage", usage: acc.usage };
       }
+      response.output?.forEach((item, outputIndex) => {
+        if (item.type === "message") {
+          rememberMessagePhase(acc, item as { phase?: unknown }, outputIndex);
+        }
+        if (item.type === "reasoning") {
+          // The terminal output array is indexed in source order and can include
+          // encrypted reasoning content that did not appear on streaming deltas.
+          rememberReasoningOutputItem(acc, item, outputIndex);
+        }
+      });
       if (response.error) {
         acc.finishReason = "error";
         yield {
@@ -485,14 +546,16 @@ export function* eventsFromResponseStreamEvent(
           providerError: { status: null, message: response.error.message },
           result: buildGenerateResult(acc),
         };
+      } else if (event.type === "response.failed") {
+        acc.finishReason = "error";
+        yield {
+          type: "error",
+          code: "provider_error",
+          message: "OpenAI response failed",
+          retryable: false,
+          result: buildGenerateResult(acc),
+        };
       }
-      response.output.forEach((item, outputIndex) => {
-        if (item.type === "reasoning") {
-          // The terminal output array is indexed in source order and can include
-          // encrypted reasoning content that did not appear on streaming deltas.
-          rememberReasoningOutputItem(acc, item, outputIndex);
-        }
-      });
       break;
     }
 
@@ -512,16 +575,10 @@ export function* eventsFromResponseStreamEvent(
     case "response.reasoning_text.done": {
       // Reasoning.done supplies the final full reasoning text for an item. Store
       // it authoritatively, preserving any item metadata already reconciled.
-      const entry = findReasoningItemEntry(acc, {
+      const entry = ensureReasoningItemEntry(acc, {
         itemId: event.item_id,
         outputIndex: event.output_index,
-      }) ?? {
-        itemId: event.item_id,
-        outputIndex: event.output_index,
-        text: "",
-      };
-      entry.itemId = event.item_id;
-      entry.outputIndex = event.output_index;
+      });
       entry.text = event.text;
       rememberReasoningItemEntry(acc, entry);
       break;
@@ -580,7 +637,22 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
     // a text item between two reasoning/tool items must stay in that position,
     // and distinct text output items must not be merged across rounds.
     if (!text) continue;
-    indexedParts.push({ index, part: { type: "text", text } });
+    const phase = acc.messagePhaseByOutputIndex.get(index);
+    indexedParts.push({
+      index,
+      part: {
+        type: "text",
+        text,
+        ...(phase
+          ? {
+              providerOptions: {
+                openai: { phase },
+                meridian: { provider: acc.provider, model: acc.model },
+              },
+            }
+          : {}),
+      },
+    });
   }
 
   const toolCalls: ToolCall[] = [];

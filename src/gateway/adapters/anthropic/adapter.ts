@@ -47,26 +47,81 @@ function authOptions(credential: ProviderCredential | undefined) {
   return { authToken: null, ...bearerClientOptions(credential, anthropicFetch, "anthropic") };
 }
 
+/**
+ * Wraps an SSE response body in a byte-for-byte passthrough stream that notifies `onProgress`
+ * whenever an `event: ping` line arrives. `@anthropic-ai/sdk` silently drops `ping` frames
+ * inside `Stream.fromSSEResponse`, so without this hook long silent thinking trips the stall timer.
+ */
+function withSsePingProgress(baseFetch: typeof fetch, onProgress: () => void): typeof fetch {
+  return async (input, init) => {
+    const response = await baseFetch(input, init);
+    if (
+      !response.ok ||
+      !response.body ||
+      !response.headers.get("content-type")?.toLowerCase().includes("text/event-stream")
+    ) {
+      return response;
+    }
+    const decoder = new TextDecoder();
+    let pending = "";
+    const checkLine = (raw: string) => {
+      const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+      if (line === "event: ping" || line === "event:ping") onProgress();
+    };
+    const passthrough = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        controller.enqueue(chunk);
+        pending += decoder.decode(chunk, { stream: true });
+        let newline = pending.indexOf("\n");
+        while (newline !== -1) {
+          checkLine(pending.slice(0, newline));
+          pending = pending.slice(newline + 1);
+          newline = pending.indexOf("\n");
+        }
+      },
+      flush() {
+        pending += decoder.decode();
+        if (pending.length > 0) checkLine(pending);
+      },
+    });
+    return new Response(response.body.pipeThrough(passthrough), {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    });
+  };
+}
+
 export function createAnthropicAdapter(config: ProviderConfig): ProviderAdapter {
+  const ownAuth = authOptions(config.auth);
   const own = new Anthropic({
     ...providerClientOptions(config, "https://api.anthropic.com"),
     ...ANTHROPIC_ENV_OPTOUT,
-    ...authOptions(config.auth),
+    ...ownAuth,
   });
-  const clientFor = clientForRequest(config, own, (credential) =>
-    own.withOptions(authOptions(credential)),
+  const clientFor = clientForRequest(
+    config,
+    { client: own, fetch: ownAuth.fetch },
+    (credential) => {
+      const opts = authOptions(credential);
+      return { client: own.withOptions(opts), fetch: opts.fetch };
+    },
   );
   const providerId = config.id;
 
   return {
-    stream(request, model, call) {
+    stream(request, model, call, options) {
       const acc = createStreamAccumulator(model.id, providerId, call.longCacheWrites);
+      const { client, fetch: baseFetch } = clientFor(request);
+      const attemptClient = options?.onProgress
+        ? client.withOptions({ fetch: withSsePingProgress(baseFetch, options.onProgress) })
+        : client;
       return streamProvider({
         start: { type: "start", model: model.id, provider: providerId },
         signal: request.signal,
         errorPatterns: ANTHROPIC_ERROR_PATTERNS,
         open: () =>
-          clientFor(request).beta.messages.create(toAnthropicMessageParams(request, model, call), {
+          attemptClient.beta.messages.create(toAnthropicMessageParams(request, model, call), {
             signal: request.signal,
           }),
         events: (event) => eventsFromAnthropicStreamEvent(event, acc),
