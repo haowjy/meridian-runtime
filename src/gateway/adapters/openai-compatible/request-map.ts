@@ -18,7 +18,8 @@
  *   chunk carries cumulative token usage (per OpenAI streaming docs).
  * - Reasoning: a resolved effort goes out as `reasoning_effort`, `none` included
  *   (this wire spells it); `default` sends nothing (the model's default applies).
- * - No prompt-cache marks are sent: the models on this adapter cache automatically.
+ * - No prompt-cache marks are sent: the models on this adapter cache automatically. The
+ *   conversation key goes out only under the field the host names (`promptCacheKeyField`).
  */
 import type OpenAI from "openai";
 
@@ -225,11 +226,16 @@ function mapReasoningEffort(
  */
 export function toOpenAIChatCompletionParams(
   request: GenerateRequest,
-  model: Pick<ModelInfo, "id" | "providerModelId" | "wire" | "imageLinks">,
+  model: Pick<ModelInfo, "id" | "providerModelId" | "wire" | "imageLinks" | "extraBody">,
   call: ResolvedCall,
-  options?: { continuousUsageStats?: true },
+  options?: { continuousUsageStats?: true; promptCacheKeyField?: string },
 ): OpenAI.Chat.Completions.ChatCompletionCreateParams {
   return {
+    // Host-configured fields come first, so neither can replace a field the gateway sets below.
+    ...model.extraBody,
+    ...(options?.promptCacheKeyField && request.promptCacheKey
+      ? { [options.promptCacheKeyField]: request.promptCacheKey }
+      : {}),
     model: model.providerModelId ?? model.id,
     messages: mapMessages(request.messages, model),
     tools: mapTools(request.tools),

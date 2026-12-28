@@ -81,6 +81,11 @@ A stop before an attempt starts, including one during retry backoff, made no cal
 and ends the stream with no `end` or `error`.
 `ProviderConfig.continuousUsageStats` opts an OpenAI-compatible host (such as DeepInfra / vLLM)
 into `stream_options.continuous_usage_stats: true` so every streamed chunk carries cumulative usage.
+`ProviderConfig.promptCacheKeyField` names the top-level JSON field an OpenAI-compatible host maps
+`GenerateRequest.promptCacheKey` to (for example `session_id` or `prompt_cache_key`); unset, the key
+is not sent, so strict endpoints receive no unknown field. `ModelInfo.extraBody` adds static top-level
+JSON fields to a model's Chat Completions requests. Neither can replace a field the gateway sets; an
+`extraBody` `max_tokens` or cache-key field applies only when the request gives no value for it.
 Where the routed model is known, `attempt-stream.ts` calls `resolveCall()`
 (`domain/resolve-call.ts`, given `GatewayConfig.reasoningLevels`) once and hands the adapter a `ResolvedCall`:
 `{ cacheTtlSeconds, longCacheWrites, reasoning: "default" | { effort } }`. Adapters
