@@ -225,11 +225,12 @@ function mapReasoningEffort(
  */
 export function toOpenAIChatCompletionParams(
   request: GenerateRequest,
-  model: Pick<ModelInfo, "id" | "providerModelId" | "wire" | "imageLinks">,
+  model: Pick<ModelInfo, "id" | "providerModelId" | "wire" | "imageLinks" | "extraBody">,
   call: ResolvedCall,
-  options?: { continuousUsageStats?: true },
+  options?: { continuousUsageStats?: true; promptCacheKeyField?: string },
 ): OpenAI.Chat.Completions.ChatCompletionCreateParams {
   return {
+    ...model.extraBody,
     model: model.providerModelId ?? model.id,
     messages: mapMessages(request.messages, model),
     tools: mapTools(request.tools),
@@ -241,5 +242,8 @@ export function toOpenAIChatCompletionParams(
       : {
           include_usage: true,
         }) as OpenAI.Chat.Completions.ChatCompletionStreamOptions,
+    ...(options?.promptCacheKeyField && request.promptCacheKey
+      ? { [options.promptCacheKeyField]: request.promptCacheKey }
+      : {}),
   };
 }

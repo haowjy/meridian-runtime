@@ -130,6 +130,13 @@ export interface ModelInfo {
   functionCallIds?: true;
   /** The serving host fetches image links on a wire that doesn't by default (`ProviderConfig.imageLinks`). Set by the gateway. */
   imageLinks?: true;
+  /**
+   * Static extra top-level JSON fields merged into the wire request body for this model (only
+   * applied where supported, e.g. `openai-compatible`), never overwriting canonical wire fields
+   * (`model`, `messages`, `tools`, `reasoning_effort`, `max_tokens`, `stream`, `stream_options`,
+   * or `promptCacheKeyField`).
+   */
+  extraBody?: Record<string, unknown>;
 }
 
 /** A model as configured on a provider; the gateway adds the provider's wire format and link setting. */
@@ -479,6 +486,13 @@ export interface ProviderConfig {
    * OpenAI-compatible endpoints reject unknown `stream_options` fields.
    */
   continuousUsageStats?: true;
+  /**
+   * Top-level request body field name that an OpenAI-compatible host maps
+   * `GenerateRequest.promptCacheKey` to (e.g. `"session_id"` on OpenRouter or
+   * `"prompt_cache_key"` on OpenAI Chat Completions). Omitted by default so strict endpoints
+   * don't receive unknown fields.
+   */
+  promptCacheKeyField?: string;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
   skipThoughtSignatureValidator?: boolean;
   /**

@@ -56,6 +56,7 @@ export function createOpenAICompatibleAdapter(config: ProviderConfig): ProviderA
             {
               ...toOpenAIChatCompletionParams(request, model, call, {
                 continuousUsageStats: config.continuousUsageStats,
+                promptCacheKeyField: config.promptCacheKeyField,
               }),
               stream: true,
             },
