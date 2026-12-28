@@ -133,6 +133,16 @@ describe("openai-compatible request mapping and stream collection", () => {
     expect(params.session_id).toBe("conv-2");
   });
 
+  it("does not let promptCacheKeyField replace a field the gateway sets", () => {
+    const params = toOpenAIChatCompletionParams(
+      { promptCacheRetention: "long", promptCacheKey: "conv-3", messages: [user("hello")] },
+      MODEL,
+      CALL,
+      { promptCacheKeyField: "model" },
+    );
+    expect(params.model).toBe("m");
+  });
+
   it("sends promptCacheKeyField and model.extraBody through the adapter HTTP request", async () => {
     let capturedBody: Record<string, unknown> | undefined;
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {

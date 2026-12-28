@@ -131,10 +131,12 @@ export interface ModelInfo {
   /** The serving host fetches image links on a wire that doesn't by default (`ProviderConfig.imageLinks`). Set by the gateway. */
   imageLinks?: true;
   /**
-   * Static extra top-level JSON fields merged into the wire request body for this model (only
-   * applied where supported, e.g. `openai-compatible`), never overwriting canonical wire fields
-   * (`model`, `messages`, `tools`, `reasoning_effort`, `max_tokens`, `stream`, `stream_options`,
-   * or `promptCacheKeyField`).
+   * Static top-level JSON fields added to this model's request body, such as a host's routing
+   * preferences. Only the `openai-compatible` adapter sends them; the others ignore this.
+   * `model`, `messages`, `tools`, `reasoning_effort`, `stream` and `stream_options` here have no
+   * effect: the gateway always sets or omits them itself. `max_tokens` and the
+   * `ProviderConfig.promptCacheKeyField` field apply only when the request gives no
+   * `maxOutputTokens` or `promptCacheKey`.
    */
   extraBody?: Record<string, unknown>;
 }
@@ -489,8 +491,9 @@ export interface ProviderConfig {
   /**
    * Top-level request body field name that an OpenAI-compatible host maps
    * `GenerateRequest.promptCacheKey` to (e.g. `"session_id"` on OpenRouter or
-   * `"prompt_cache_key"` on OpenAI Chat Completions). Omitted by default so strict endpoints
-   * don't receive unknown fields.
+   * `"prompt_cache_key"` on OpenAI Chat Completions). Unset, the key is not sent, since strict
+   * endpoints reject unknown fields. Only the `openai-compatible` adapter reads this. It cannot
+   * replace a field the gateway sets.
    */
   promptCacheKeyField?: string;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
