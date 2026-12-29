@@ -255,8 +255,8 @@ prints a console warning (once per client), and the explicit key still wins.
 - Gemini reports no count of written tokens. For a model with a lifetime, all input that wasn't read from
   the cache counts as `cacheWriteTokens`, except the last 2,050 tokens, once the prompt reaches 4,096
   tokens, the least Gemini caches. Google [says](https://ai.google.dev/gemini-api/docs/caching#multi-turn-delta-rule)
-  it bills that tail of every request at the plain input rate. This is an estimate: it also counts
-  writes when the Google project turns cache writes off by default, which the reply doesn't show.
+  it computes that tail of every request again at the standard input rate, so on a short turn it was mostly
+  written before. This is an estimate: a first call may write its tail too, and it also counts writes when the Google project turns cache writes off by default, which the reply doesn't show.
   Read the real count instead as soon as `usageMetadata` has one.
 - `automaticFunctionCalling` and `automaticContinuation` are off, so the
   SDK never loops or re-sends a request behind the gateway's retry layer.

@@ -71,7 +71,7 @@ function mapFinishReason(reason: string | undefined): FinishReason | undefined {
 
 /** Gemini caches no prompt shorter than this. */
 const MIN_CACHED_INPUT_TOKENS = 4_096;
-/** The end of every request, which Gemini 4 bills at the plain input rate. */
+/** The end of every request, which Gemini 4 computes again even when the cache holds it. */
 const UNCACHED_TAIL_TOKENS = 2_050;
 
 /**
