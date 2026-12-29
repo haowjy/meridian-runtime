@@ -254,7 +254,9 @@ prints a console warning (once per client), and the explicit key still wins.
   older write for free and Vertex doesn't take it.
 - Gemini reports no count of written tokens. For a model with a lifetime, all input that wasn't read from
   the cache counts as `cacheWriteTokens` once the prompt reaches 4,096 tokens, the least Gemini caches.
-  This can only be too high. Read the real count instead as soon as `usageMetadata` has one.
+  Google doesn't say which tokens it writes, so this is an estimate meant to err high: it also counts
+  writes when the Google project turns cache writes off by default, which the reply doesn't show.
+  Read the real count instead as soon as `usageMetadata` has one.
 - `automaticFunctionCalling` and `automaticContinuation` are off, so the
   SDK never loops or re-sends a request behind the gateway's retry layer.
 - `rewriteConstAsEnum` rewrites string/number `const` to single-value `enum` in
@@ -274,8 +276,8 @@ Set it to false only when the model's endpoint applies effort outside the cached
 support for per-message effort alone does not make an effort swap preserve the cache.
 Each adapter keeps one table of the
 lifetimes its wire can express, used for both the creation-time check (`assertModelsOnWire`) and the
-request mapping (OpenAI: 30m and 12h; Anthropic: 5m and 1h, explicit models only; Gemini: 5m,
-or null where it documents no lifetime).
+request mapping (OpenAI: 30m and 12h; Anthropic: 5m and 1h, explicit models only; Gemini: 5m
+for both, or null for both where it documents no lifetime).
 
 `GenerateRequest.promptCacheRetention` is required: `long`, `short`, or `none`, which resolves to a null
 lifetime so no mark is sent (OpenAI still keeps its 30m default; the gateway can't turn it off. Gemini

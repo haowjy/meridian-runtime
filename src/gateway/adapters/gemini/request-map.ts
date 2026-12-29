@@ -46,12 +46,17 @@ const SKIP_SIGNATURE_VALIDATION = "skip_thought_signature_validator";
 /** The one lifetime Gemini documents: 5 minutes, on models that bill cache writes (Gemini 4). */
 const CACHE_TTL_SECONDS = 5 * 60;
 
-/** Reject, at gateway creation, a model with a lifetime other than Gemini's; null means it documents none. */
+/**
+ * Reject, at gateway creation, a model whose two lifetimes aren't both Gemini's one, or both null
+ * (none documented). With only one set, a call could count writes it had no way to turn off.
+ */
 export function assertCacheTtlsOnWire(model: Pick<ModelInfo, "id" | "promptCache">): void {
-  for (const ttl of [model.promptCache.shortTtlSeconds, model.promptCache.longTtlSeconds]) {
-    if (ttl !== null && ttl !== CACHE_TTL_SECONDS) {
-      throw new Error(`Gemini prompt cache TTLs for ${model.id} must be 5m or null`);
-    }
+  const { shortTtlSeconds, longTtlSeconds } = model.promptCache;
+  if (
+    shortTtlSeconds !== longTtlSeconds ||
+    (shortTtlSeconds !== null && shortTtlSeconds !== CACHE_TTL_SECONDS)
+  ) {
+    throw new Error(`Gemini prompt cache TTLs for ${model.id} must both be 5m or both be null`);
   }
 }
 
