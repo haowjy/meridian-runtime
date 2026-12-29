@@ -48,6 +48,8 @@ interface StreamAccumulator {
   contentParts: ContentPart[];
   textBuffer: string;
   reasoningBuffer: string;
+  /** The host's `reasoningField`. Set, the thinking is marked with who wrote it, to go back to it. */
+  reasoningField: string | undefined;
   // Chat Completions streams tool calls as an array of deltas keyed by
   // `tool_calls[].index` — a required field on Delta.ToolCall (SDK-confirmed).
   // The same index receives the id/name and successive argument JSON fragments,
@@ -63,11 +65,16 @@ function emptyUsage(): Usage {
   return { inputTokens: 0, outputTokens: 0 };
 }
 
-export function createStreamAccumulator(model: string, provider: string): StreamAccumulator {
+export function createStreamAccumulator(
+  model: string,
+  provider: string,
+  reasoningField?: string,
+): StreamAccumulator {
   return {
     contentParts: [],
     textBuffer: "",
     reasoningBuffer: "",
+    reasoningField,
     toolCalls: new Map(),
     usage: emptyUsage(),
     // Null until a choice names its finish: a body that ends before it was cut, not finished.
@@ -91,7 +98,13 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
   // Chat Completions has no final response object with reconstructed content, so
   // the GenerateResult is built entirely from accumulated deltas.
   if (acc.reasoningBuffer) {
-    acc.contentParts.push({ type: "reasoning", text: acc.reasoningBuffer });
+    acc.contentParts.push({
+      type: "reasoning",
+      text: acc.reasoningBuffer,
+      ...(acc.reasoningField
+        ? { providerOptions: { meridian: { provider: acc.provider, model: acc.model } } }
+        : {}),
+    });
     acc.reasoningBuffer = "";
   }
   flushTextBuffer(acc);
@@ -218,9 +231,10 @@ export function* eventsFromOpenAIChunk(
   const choice = chunk.choices?.[0];
   if (!choice) return;
 
-  // Compatible providers carry visible thinking in this extension. Preserve it
-  // for the transcript, without inventing a provider signature or replay payload.
-  const reasoningContent = (choice.delta as Record<string, unknown> | undefined)?.reasoning_content;
+  // Compatible providers carry visible thinking in an extension of the delta.
+  const reasoningContent = (choice.delta as Record<string, unknown> | undefined)?.[
+    acc.reasoningField ?? "reasoning_content"
+  ];
   if (typeof reasoningContent === "string" && reasoningContent) {
     acc.reasoningBuffer += reasoningContent;
     yield { type: "reasoning.delta", text: reasoningContent };

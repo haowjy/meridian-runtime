@@ -497,6 +497,14 @@ export interface ProviderConfig {
    * replace a field the gateway sets.
    */
   promptCacheKeyField?: string;
+  /**
+   * Message field in which an OpenAI-compatible host streams a model's thinking and takes it back
+   * (`"reasoning"` on OpenRouter, `"reasoning_content"` on Moonshot). Set, thinking goes back to the
+   * model that wrote it, which some models need between tool calls. Unset, `reasoning_content` is
+   * still read, and nothing is sent back, since strict endpoints reject unknown fields. Only the
+   * `openai-compatible` adapter reads this.
+   */
+  reasoningField?: string;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
   skipThoughtSignatureValidator?: boolean;
   /**

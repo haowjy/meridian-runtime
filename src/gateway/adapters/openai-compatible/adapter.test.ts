@@ -55,7 +55,7 @@ describe("openai-compatible adapter retries", () => {
 });
 
 describe("openai-compatible request mapping and stream collection", () => {
-  const MODEL = { id: "m", wire: "openai-compatible" as const };
+  const MODEL = { id: "m", provider: "p", wire: "openai-compatible" as const };
   const CALL = { cacheTtlSeconds: null, longCacheWrites: false, reasoning: "default" as const };
 
   it("forwards maxOutputTokens as max_tokens only when provided", () => {

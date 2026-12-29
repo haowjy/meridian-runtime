@@ -20,6 +20,8 @@
  *   (this wire spells it); `default` sends nothing (the model's default applies).
  * - No prompt-cache marks are sent: the models on this adapter cache automatically. The
  *   conversation key goes out only under the field the host names (`promptCacheKeyField`).
+ * - Thinking goes back only under the field the host names (`reasoningField`), and only to the
+ *   provider and model that wrote it.
  */
 import type OpenAI from "openai";
 
@@ -38,6 +40,7 @@ import { wireMediaSource } from "../../domain/media.js";
 type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 type ChatContentPart = OpenAI.Chat.Completions.ChatCompletionContentPart;
 type MediaTarget = Pick<ModelInfo, "wire" | "imageLinks">;
+type MapTarget = MediaTarget & Pick<ModelInfo, "id" | "provider"> & { reasoningField?: string };
 
 function textFromParts(parts: readonly ContentPart[]): string {
   return parts
@@ -133,7 +136,7 @@ function toolMediaMessage(
 }
 
 /** Map a message list; a run of tool messages is followed by one user message with their media. */
-function mapMessages(messages: Message[], target: MediaTarget): ChatMessage[] {
+function mapMessages(messages: Message[], target: MapTarget): ChatMessage[] {
   const mapped: ChatMessage[] = [];
   for (let i = 0; i < messages.length; i++) {
     if (messages[i].role !== "tool") {
@@ -155,6 +158,23 @@ function mapMessages(messages: Message[], target: MediaTarget): ChatMessage[] {
   return mapped;
 }
 
+/** An assistant message's own thinking, under the host's field for it. */
+function mapThinking(
+  parts: readonly ContentPart[],
+  { reasoningField, provider, id }: MapTarget,
+): Record<string, string> {
+  if (!reasoningField) return {};
+  const thinking = parts
+    .filter((p) => p.type === "reasoning")
+    .filter(({ providerOptions }) => {
+      const origin = providerOptions?.meridian;
+      return origin?.provider === provider && origin?.model === id;
+    })
+    .map((p) => p.text)
+    .join("");
+  return thinking ? { [reasoningField]: thinking } : {};
+}
+
 /**
  * Map a canonical Message to a Chat Completions message param.
  *
@@ -162,13 +182,15 @@ function mapMessages(messages: Message[], target: MediaTarget): ChatMessage[] {
  * other roles pass through directly. Messages with empty content are
  * filtered out (null return).
  */
-function mapMessage(message: Message, target: MediaTarget): ChatMessage | null {
+function mapMessage(message: Message, target: MapTarget): ChatMessage | null {
   if (message.role === "system") return mapSystemMessage(message);
 
   if (message.role === "assistant") {
+    const thinking = mapThinking(message.content, target);
     const toolUses = message.content.filter((p) => p.type === "tool_use");
     if (toolUses.length > 0) {
       return {
+        ...thinking,
         role: "assistant",
         content: textFromParts(message.content) || null,
         tool_calls: toolUses.map((tu) => ({
@@ -181,6 +203,8 @@ function mapMessage(message: Message, target: MediaTarget): ChatMessage | null {
         })),
       };
     }
+    const content = textFromParts(message.content);
+    return content ? { ...thinking, role: "assistant", content } : null;
   }
 
   const content = mapContentParts(message.content, target);
@@ -226,9 +250,12 @@ function mapReasoningEffort(
  */
 export function toOpenAIChatCompletionParams(
   request: GenerateRequest,
-  model: Pick<ModelInfo, "id" | "providerModelId" | "wire" | "imageLinks" | "extraBody">,
+  model: Pick<
+    ModelInfo,
+    "id" | "provider" | "providerModelId" | "wire" | "imageLinks" | "extraBody"
+  >,
   call: ResolvedCall,
-  options?: { continuousUsageStats?: true; promptCacheKeyField?: string },
+  options?: { continuousUsageStats?: true; promptCacheKeyField?: string; reasoningField?: string },
 ): OpenAI.Chat.Completions.ChatCompletionCreateParams {
   return {
     // Host-configured fields come first, so neither can replace a field the gateway sets below.
@@ -237,7 +264,10 @@ export function toOpenAIChatCompletionParams(
       ? { [options.promptCacheKeyField]: request.promptCacheKey }
       : {}),
     model: model.providerModelId ?? model.id,
-    messages: mapMessages(request.messages, model),
+    messages: mapMessages(request.messages, {
+      ...model,
+      reasoningField: options?.reasoningField,
+    }),
     tools: mapTools(request.tools),
     reasoning_effort: mapReasoningEffort(call.reasoning),
     stream: true,
