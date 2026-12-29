@@ -71,10 +71,12 @@ function mapFinishReason(reason: string | undefined): FinishReason | undefined {
 
 /** Gemini caches no prompt shorter than this. */
 const MIN_CACHED_INPUT_TOKENS = 4_096;
+/** The end of every request, which Gemini 4 bills at the plain input rate. */
+const UNCACHED_TAIL_TOKENS = 2_050;
 
 /**
  * `usageMetadata` has no count of the tokens written to the cache. Google bills "cacheable input
- * tokens" as writes, so all input the call didn't read from the cache counts as written.
+ * tokens" as writes, so all input before that tail that the call didn't read from the cache counts.
  */
 function usageOf(
   metadata: NonNullable<GenerateContentResponse["usageMetadata"]>,
@@ -89,7 +91,9 @@ function usageOf(
     (metadata.totalTokenCount ?? 0) - outputTokens,
   );
   const written =
-    paysCacheWrites && inputTokens >= MIN_CACHED_INPUT_TOKENS ? inputTokens - cached : 0;
+    paysCacheWrites && inputTokens >= MIN_CACHED_INPUT_TOKENS
+      ? Math.max(0, inputTokens - cached - UNCACHED_TAIL_TOKENS)
+      : 0;
   const usage: Usage = {
     inputTokens,
     outputTokens,

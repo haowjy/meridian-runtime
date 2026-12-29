@@ -253,8 +253,9 @@ prints a console warning (once per client), and the explicit key still wins.
   which stops writes and still reads the cache. A model that declares null gets no field, because Gemini 3 and
   older write for free and Vertex doesn't take it.
 - Gemini reports no count of written tokens. For a model with a lifetime, all input that wasn't read from
-  the cache counts as `cacheWriteTokens` once the prompt reaches 4,096 tokens, the least Gemini caches.
-  Google doesn't say which tokens it writes, so this is an estimate meant to err high: it also counts
+  the cache counts as `cacheWriteTokens`, except the last 2,050 tokens, once the prompt reaches 4,096
+  tokens, the least Gemini caches. Google [says](https://ai.google.dev/gemini-api/docs/caching#multi-turn-delta-rule)
+  it bills that tail of every request at the plain input rate. This is an estimate: it also counts
   writes when the Google project turns cache writes off by default, which the reply doesn't show.
   Read the real count instead as soon as `usageMetadata` has one.
 - `automaticFunctionCalling` and `automaticContinuation` are off, so the
