@@ -1,6 +1,6 @@
 // Reads Markdown line by line, for the PR body and link checks and the changelog.
 
-const INLINE_CODE = "(`+)(?!`).*?(?<!`)\\1(?!`)";
+const INLINE_CODE = "(?<!`)(`+)(?!`).*?(?<!`)\\1(?!`)";
 const CODE_OR_COMMENT = new RegExp(`${INLINE_CODE}|<!--.*?(?:-->|$)`, "g");
 
 // Lines of `body` with comments blanked and, per line, whether it sits inside a code fence. A
@@ -21,7 +21,7 @@ export function scan(body) {
       comment = false;
       line = line.slice(end + 3);
     }
-    fence = line.match(/^\s*(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? null;
+    fence = line.match(/^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? null;
     if (fence) return { line, code: true };
     line = line.replace(CODE_OR_COMMENT, (match) => {
       if (!match.startsWith("<!--")) return match;
