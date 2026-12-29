@@ -33,12 +33,15 @@ const KILL_GRACE_MS = 2_000;
  * Runs `$1` as the leader of its own process group and prints the group's id as the first line of
  * stderr, which keeps the container's filesystem untouched. runc already starts a `docker exec`
  * process as a leader; OrbStack leaves it in group 0. `setsid` runs only in the second case: called
- * by a leader it forks, and the exit code is lost.
+ * by a leader it forks, and the exit code is lost. The id is printed once the group exists, so an
+ * early signal reaches it. No variable is set outside `$(...)`: it would replace the caller's own.
  */
 const OWN_GROUP = `
-read -r _ _ _ _ group _ < /proc/$$/stat
-[ "$group" = $$ ] && own= || own=setsid
-exec $own bash -c 'echo $$ >&2; exec bash -c "$1"' _ "$1"
+if [ "$(read -r _ _ _ _ group _ < /proc/$$/stat; echo "$group")" = $$ ]; then
+  echo $$ >&2
+  exec bash -c "$1"
+fi
+exec setsid bash -c 'echo $$ >&2; exec bash -c "$1"' _ "$1"
 `;
 
 /** Exit codes reserved by our container file helper scripts. */
@@ -50,9 +53,10 @@ const EXIT_TOO_LARGE = 45;
  *
  * Each sandbox is a detached container (`sleep infinity`) with `--init`. Only `network: none`
  * isolates; `internet`, `hosts` and `ipv4` use the default bridge network with full egress, which
- * Docker cannot filter. Commands report their `docker exec` process group id before `exec bash -c`
- * so timeouts, aborts, early reader stops and `destroy()` kill the whole process group inside the
- * container.
+ * Docker cannot filter. The image needs `bash`, and also `setsid` on a runtime that gives a
+ * `docker exec` no process group of its own (OrbStack). Commands report their process group id
+ * before they start, so timeouts, aborts, early reader stops and `destroy()` kill the whole process
+ * group inside the container.
  */
 export function createDockerSandboxBackend(
   options: DockerSandboxBackendOptions = {},
