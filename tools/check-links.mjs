@@ -9,7 +9,8 @@ import { headingOf, scan, withoutCode } from "./markdown.mjs";
 const repo = resolve(import.meta.dirname, "..");
 // Rendered from old PR bodies, whose links may name files that are gone.
 const GENERATED = "CHANGELOG.md";
-const LINK = /\]\(\s*<?([^)\s>]+)|^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)/g;
+const LINK =
+  /\]\(\s*(?:<([^>]*)>|((?:[^\s()]|\([^\s()]*\))+))|^ {0,3}\[(?!\^)[^\]]+\]:\s*(?:<([^>]*)>|(\S+))/g;
 const OTHER_SITE = /^(?:[a-z][a-z0-9+.-]*:|\/\/)/i;
 
 const files = execFileSync(
@@ -63,8 +64,8 @@ let checked = 0;
 for (const file of files.filter((f) => f.endsWith(".md") && f !== GENERATED)) {
   for (const [i, { line, code }] of rowsOf(file).entries()) {
     if (code) continue;
-    for (const [, inline, reference] of withoutCode(line).matchAll(LINK)) {
-      const link = inline ?? reference;
+    for (const [, ...forms] of withoutCode(line).matchAll(LINK)) {
+      const link = forms.find((form) => form !== undefined);
       checked++;
       const problem = problemWith(file, link);
       if (!problem) continue;

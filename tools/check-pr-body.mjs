@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// A PR body follows .github/PULL_REQUEST_TEMPLATE.md: every `##` section is written, no
-// `<placeholder>` is left, `## Changelog` is one the release job can render, and a PR into main
+// A PR body follows .github/PULL_REQUEST_TEMPLATE.md: every `##` section is written, none
+// of its `<placeholder>`s is left, `## Changelog` is one the release job can render, and a PR into main
 // lists its spawns. Also fails a branch that edits CHANGELOG.md, which the release job owns.
 //
 // Usage: pnpm check:pr-body [body.md | -] [--base <branch>]
@@ -29,16 +29,20 @@ const skeleton = ({ line }) => line.replace(PLACEHOLDER, "").replace(/[\s-]+/g, 
 function spawnErrors(rows) {
   const lines = rows.filter((row) => !row.code).map((row) => row.line.trim());
   if (lines.some((line) => NO_SPAWNS.test(line))) return [];
-  const table = lines.map((line) =>
+  const cellsOf = (line) =>
     line
       .replace(/^\||\|$/g, "")
       .split("|")
-      .map((cell) => cell.trim()),
+      .map((cell) => cell.replaceAll("*", "").trim());
+  const header = lines.findIndex((line) =>
+    SPAWN_HEADER.every((name, i) => cellsOf(line)[i]?.toLowerCase() === name),
   );
-  const header = table.findIndex((cells) =>
-    SPAWN_HEADER.every((name, i) => cells[i]?.toLowerCase() === name),
-  );
-  const spawns = header < 0 ? [] : table.slice(header + 1).filter(([id]) => /\bp\d+\b/.test(id));
+  const below = header < 0 ? [] : lines.slice(header + 1);
+  const end = below.findIndex((line) => !line.includes("|"));
+  const spawns = below
+    .slice(0, end < 0 ? undefined : end)
+    .map(cellsOf)
+    .filter(([id]) => /\bp\d+\b/.test(id));
   if (spawns.length === 0) {
     return [
       "'## References' lists no spawn: fill the '| Spawn | Agent | Model | Role |' table with a 'p<digits>' row for each, or write 'Spawns: none — <reason>'",
@@ -79,7 +83,7 @@ const [file] = positionals;
 const pr = file
   ? { body: readFileSync(file === "-" ? 0 : file, "utf8"), baseRefName: "main" }
   : JSON.parse(run("gh", "pr", "view", "--json", "body,baseRefName"));
-const base = values.base ?? pr.baseRefName;
+const base = (values.base ?? pr.baseRefName).replace(/^origin\//, "");
 
 const errors = bodyErrors(pr.body, base);
 // Three dots: only what this branch changed, not what the base gained since (a release commit).

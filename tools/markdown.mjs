@@ -1,19 +1,33 @@
 // Reads Markdown line by line, for the PR body and link checks and the changelog.
 
-// Lines of `body` with comments blanked and, per line, whether it sits inside a code fence.
+const INLINE_CODE = "(`+)(?!`).*?(?<!`)\\1(?!`)";
+const CODE_OR_COMMENT = new RegExp(`${INLINE_CODE}|<!--.*?(?:-->|$)`, "g");
+
+// Lines of `body` with comments blanked and, per line, whether it sits inside a code fence. A
+// `<!--` in code is text, as GitHub shows it.
 export function scan(body) {
-  const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, ""));
   let fence = null;
-  return text.split(/\r?\n/).map((line) => {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
+  let comment = false;
+  return body.split(/\r?\n/).map((text) => {
     if (fence) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null;
-      return { line, code: true };
+      const closing = text.match(/^\s*(`{3,}|~{3,})\s*$/)?.[1];
+      if (closing?.startsWith(fence)) fence = null;
+      return { line: text, code: true };
     }
-    if (marker) {
-      fence = marker;
-      return { line, code: true };
+    let line = text;
+    if (comment) {
+      const end = line.indexOf("-->");
+      if (end < 0) return { line: "", code: false };
+      comment = false;
+      line = line.slice(end + 3);
     }
+    fence = line.match(/^\s*(`{3,}(?=[^`]*$)|~{3,})/)?.[1] ?? null;
+    if (fence) return { line, code: true };
+    line = line.replace(CODE_OR_COMMENT, (match) => {
+      if (!match.startsWith("<!--")) return match;
+      comment = !match.endsWith("-->");
+      return "";
+    });
     return { line, code: false };
   });
 }
@@ -35,4 +49,4 @@ export function sectionsOf(body) {
 }
 
 // `line` with its inline code blanked.
-export const withoutCode = (line) => line.replace(/(`+).*?\1/g, "");
+export const withoutCode = (line) => line.replace(new RegExp(INLINE_CODE, "g"), "");

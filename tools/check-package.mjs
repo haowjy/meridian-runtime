@@ -13,9 +13,8 @@
 //   --keep leaves the tarball in <dir> (the publish workflow uploads it).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 const repo = resolve(import.meta.dirname, "..");
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: "inherit" });
@@ -24,6 +23,20 @@ const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const args = process.argv.slice(2);
 const keepAt = args.indexOf("--keep");
 const keepDir = keepAt >= 0 ? resolve(args[keepAt + 1]) : undefined;
+
+// Imports `entry` with every Node built-in the package's own files ask for refused. The declarations
+// don't show a built-in that only the implementation uses.
+const importNodeFree = (name, entry) => `
+import { isBuiltin, registerHooks } from "node:module";
+registerHooks({
+  resolve(specifier, context, next) {
+    if (isBuiltin(specifier) && context.parentURL?.includes("/node_modules/${name}/"))
+      throw new Error("${entry} is node-free but " + context.parentURL + " imports " + specifier);
+    return next(specifier, context);
+  },
+});
+await import("${entry}");
+`;
 
 const pkg = readJson(join(repo, "package.json"));
 // Two consumers, each with its own install: the repo's toolchain, and the oldest one the package
@@ -37,24 +50,6 @@ const consumers = [
   { name: "floor", typescript: "6", typesNode: "22" },
 ];
 
-// The types alone don't show a built-in that only the implementation uses.
-function assertNoNodeImports(entry) {
-  const queue = [join(repo, pkg.exports[entry].default)];
-  const seen = new Set(queue);
-  for (const file of queue) {
-    const code = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
-    for (const [, name] of code.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)) {
-      if (isBuiltin(name))
-        throw new Error(`${entry} is node-free but reaches "${name}" in ${relative(repo, file)}`);
-      const next = name.startsWith(".") && resolve(dirname(file), name);
-      if (next && !seen.has(next)) {
-        seen.add(next);
-        queue.push(next);
-      }
-    }
-  }
-}
-
 function check() {
   const work = mkdtempSync(join(tmpdir(), "package-consumer-"));
   try {
@@ -63,7 +58,6 @@ function check() {
 
     // pnpm pack runs prepack (build).
     run("pnpm", ["pack", "--pack-destination", packDir], repo);
-    for (const entry of pkg.meridianRuntime.nodeFreeEntries) assertNoNodeImports(entry);
     const prefix = `${pkg.name.replace("@", "").replace("/", "-")}-${pkg.version}.tgz`;
     const tarball = join(packDir, prefix);
     const packed = JSON.parse(
@@ -144,7 +138,13 @@ function check() {
       for (const entry of entries) {
         run(
           process.execPath,
-          ["--input-type=module", "-e", `await import(${JSON.stringify(entry)})`],
+          [
+            "--input-type=module",
+            "-e",
+            nodeFree.includes(entry)
+              ? importNodeFree(packed.name, entry)
+              : `await import(${JSON.stringify(entry)})`,
+          ],
           project,
         );
       }

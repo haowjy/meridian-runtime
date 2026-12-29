@@ -1,6 +1,6 @@
 <!-- Describe the PR's final state, not how it got there. A reader should learn,
-     in this order: what changes for consumers (Flow, Voluma, and other hosts),
-     why, what it looks like in use, what it costs and risks, and how we know it
+     in this order: what changes for consumers (hosts: the apps that
+     install this package, such as Flow and Voluma), why, what it looks like in use, what it costs and risks, and how we know it
      works.
 
      Write for a reader who knows nothing about this area. Explain each term in
@@ -10,7 +10,7 @@
 
      Every ## section is required. When one doesn't apply, keep the heading and
      write "None." with the reason. Add ### subheadings freely. Replace or
-     delete everything in <angle brackets>. `pnpm check:pr-body <file>` checks
+     delete every placeholder in <angle brackets>. `pnpm check:pr-body <file>` checks
      all of this, and CI runs it on every PR that is not a draft. -->
 
 ## Changelog
@@ -50,8 +50,8 @@
 
 <!-- Every hot path whose speed or memory this PR could change (streaming,
      extraction, worker execution, sandbox startup, history projection).
-     State the machine, workload, commits and method once above the table, and
-     give a range when runs vary. Write "None." with why performance is
+     State the machine, workload, before and after commits and method once
+     above the table, and give a range when runs vary. Write "None." with why performance is
      unaffected when nothing on such a path changed. -->
 
 <machine · workload · method>
@@ -80,7 +80,7 @@
 
 | #   | Part                  | Why it's here | Key paths | Source          | Tests           | Docs            |
 | --- | --------------------- | ------------- | --------- | --------------- | --------------- | --------------- |
-| 1   | <part>                | <reason>      | `<path>`  | +<N> / -<N>     | +<N> / -<N>     | +<N> / -<N>     |
+| 1   | <part>                | <reason>      | <paths>   | +<N> / -<N>     | +<N> / -<N>     | +<N> / -<N>     |
 |     | **Total (<N> files)** |               |           | **+<N> / -<N>** | **+<N> / -<N>** | **+<N> / -<N>** |
 
 ## Compatibility and risk
@@ -89,8 +89,8 @@
      time pays off most. Write "None." with the reason for an item that doesn't
      apply.
      - Breaking or changed for consumers: removed/renamed exports, fields,
-       options, or behavior changes (`release:minor` / `release:major` vs
-       `release:patch`).
+       options, or behavior changes. They decide the PR's `release:*` label
+       (AGENTS.md, Releasing).
      - Exports, tarball, and node-free entries: new/changed subpath exports,
        `meridianRuntime.nodeFreeEntries`, or dependency range changes.
      - Runtimes: what changes for Node (`engines.node`), browsers or the oldest
@@ -141,8 +141,8 @@
      carries.
      The spawn table shows which agents wrote, reviewed and verified the
      change: the Meridian spawn ID (`p` and digits), the agent profile, the
-     model it actually ran on, and what it did. A PR into `main` needs at least
-     one row. When no spawn carried any work, replace the table with a line
+     model it actually ran on, and what it did. A PR into `main` needs a row for
+     each, or, when no spawn carried any work, a line in place of the table
      such as `Spawns: none — direct edit by the owner.` -->
 
 - Work item: <name, or "Direct maintenance.">

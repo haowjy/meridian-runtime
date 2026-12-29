@@ -1,7 +1,7 @@
 // A PR body's `## Changelog` section: validate it, merge several into one release entry, render
 // that entry into CHANGELOG.md, and read an entry back out for the GitHub Release.
 // A section is either one line `None. <reason>` or `### <Section>` blocks of `- ` bullets.
-import { sectionsOf } from "./markdown.mjs";
+import { sectionsOf, withoutCode } from "./markdown.mjs";
 
 export const SECTIONS = [
   "Upgrade notes",
@@ -39,10 +39,7 @@ export function parseNotes(body) {
   }
 
   for (const line of content) {
-    const placeholder = line
-      .replace(/`[^`]*`/g, "")
-      .trim()
-      .match(PLACEHOLDER);
+    const placeholder = withoutCode(line).trim().match(PLACEHOLDER);
     if (placeholder) errors.push(`leftover placeholder in: ${line.trim()}`);
   }
 
