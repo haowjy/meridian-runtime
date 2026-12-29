@@ -248,7 +248,17 @@ prints a console warning (once per client), and the explicit key still wins.
   SDK's `ApiError` keeps the body as JSON text (twice wrapped for a non-JSON-typed body) and drops
   the headers, so `geminiErrorShape` rebuilds the status, message and `RetryInfo` delay for the
   shared error mapping.
-- No cache mark is sent; `automaticFunctionCalling` and `automaticContinuation` are off, so the
+- Caching is automatic, with one lifetime (5 minutes, Gemini 4) and no field to choose it. A model that
+  declares it is one whose cache writes are billed: a `none` call to it sends `cacheControl: { mode: "OFF" }`,
+  which stops writes and still reads the cache. A model that declares null gets no field, because Gemini 3 and
+  older write for free and Vertex doesn't take it.
+- Gemini reports no count of written tokens. For a model with a lifetime, all input that wasn't read from
+  the cache counts as `cacheWriteTokens`, except the last 2,050 tokens, once the prompt reaches 4,096
+  tokens, the least Gemini caches. Google [says](https://ai.google.dev/gemini-api/docs/caching#multi-turn-delta-rule)
+  it computes that tail of every request again at the standard input rate, so on a short turn it was mostly
+  written before. This is an estimate: a first call may write its tail too, and it also counts writes when the Google project turns cache writes off by default, which the reply doesn't show.
+  Read the real count instead as soon as `usageMetadata` has one.
+- `automaticFunctionCalling` and `automaticContinuation` are off, so the
   SDK never loops or re-sends a request behind the gateway's retry layer.
 - `rewriteConstAsEnum` rewrites string/number `const` to single-value `enum` in
   `parametersJsonSchema` (Gemini ignores `const` there), respecting JSON Schema name-maps and
@@ -267,11 +277,12 @@ Set it to false only when the model's endpoint applies effort outside the cached
 support for per-message effort alone does not make an effort swap preserve the cache.
 Each adapter keeps one table of the
 lifetimes its wire can express, used for both the creation-time check (`assertModelsOnWire`) and the
-request mapping (OpenAI: 30m and 12h; Anthropic: 5m and 1h, explicit models only; Gemini: none, its
-implicit cache documents no lifetime and takes no mark).
+request mapping (OpenAI: 30m and 12h; Anthropic: 5m and 1h, explicit models only; Gemini: 5m
+for both, or null for both where it documents no lifetime).
 
 `GenerateRequest.promptCacheRetention` is required: `long`, `short`, or `none`, which resolves to a null
-lifetime so no mark is sent (OpenAI still keeps its 30m default; the gateway can't turn it off).
+lifetime so no mark is sent (OpenAI still keeps its 30m default; the gateway can't turn it off. Gemini
+writes by default too, and there `none` turns it off).
 `longCacheWrites` is true when the request is long and the two lifetimes differ; when a provider omits the
 cache-write split by lifetime, adapters attribute all writes to the lifetime the request asked for.
 

@@ -88,7 +88,7 @@ export function createGeminiAdapter(config: ProviderConfig): ProviderAdapter {
 
   return {
     stream(request, model, call, options) {
-      const acc = createStreamAccumulator(model, providerId);
+      const acc = createStreamAccumulator(model, providerId, call);
       return streamProvider({
         start: { type: "start", model: model.id, provider: providerId },
         signal: request.signal,

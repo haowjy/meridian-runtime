@@ -43,7 +43,8 @@ export interface PromptCacheDescriptor {
 /**
  * Which cache lifetime a request wants: `long` for a conversation the caller keeps extending,
  * `short` for a call re-read only within minutes, and `none` for a one-shot call nothing reads
- * again (a summary): no cache mark is sent.
+ * again (a summary): no cache mark is sent, and Gemini models that bill cache writes are told not
+ * to write.
  */
 export type PromptCacheRetention = "none" | "short" | "long";
 

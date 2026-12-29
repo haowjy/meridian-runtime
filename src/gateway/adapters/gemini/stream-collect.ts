@@ -11,6 +11,7 @@
  * - Usage is cumulative on every chunk. Gemini counts thought tokens beside the answer's, and
  *   tool-use prompt tokens beside the prompt's; `Usage` is inclusive, so both are folded in. A file
  *   fetched by link appears only in `totalTokenCount`, so the input is read from that total.
+ * - Gemini bills cache writes but doesn't report them, so they are inferred: see `usageOf`.
  * - A function call may carry no id (before Gemini 3); the position-based `call_<n>` stands in,
  *   and the mapper sends an id back only to Gemini 3 and later, which returns real ones.
  */
@@ -21,6 +22,7 @@ import type {
   GenerateResult,
   ModelInfo,
   ProviderOptions,
+  ResolvedCall,
   StreamEvent,
   ToolCall,
 } from "../../domain/index.js";
@@ -32,11 +34,14 @@ export interface StreamAccumulator {
   finishReason: FinishReason | null;
   model: string;
   provider: string;
+  /** Whether this call pays for what it writes to the cache. */
+  paysCacheWrites: boolean;
 }
 
 export function createStreamAccumulator(
   model: Pick<ModelInfo, "id">,
   provider: string,
+  call: Pick<ResolvedCall, "cacheTtlSeconds">,
 ): StreamAccumulator {
   return {
     content: [],
@@ -45,6 +50,7 @@ export function createStreamAccumulator(
     finishReason: null,
     model: model.id,
     provider,
+    paysCacheWrites: call.cacheTtlSeconds !== null,
   };
 }
 
@@ -63,7 +69,19 @@ function mapFinishReason(reason: string | undefined): FinishReason | undefined {
   return reason === "MAX_TOKENS" || reason === "CONTINUATION" ? "max_tokens" : "error";
 }
 
-function usageOf(metadata: NonNullable<GenerateContentResponse["usageMetadata"]>): Usage {
+/** Gemini caches no prompt shorter than this. */
+const MIN_CACHED_INPUT_TOKENS = 4_096;
+/** The end of every request, which Gemini 4 computes again even when the cache holds it. */
+const UNCACHED_TAIL_TOKENS = 2_050;
+
+/**
+ * `usageMetadata` has no count of the tokens written to the cache. Google bills "cacheable input
+ * tokens" as writes, so all input before that tail that the call didn't read from the cache counts.
+ */
+function usageOf(
+  metadata: NonNullable<GenerateContentResponse["usageMetadata"]>,
+  paysCacheWrites: boolean,
+): Usage {
   const thoughts = metadata.thoughtsTokenCount ?? 0;
   const cached = metadata.cachedContentTokenCount ?? 0;
   const outputTokens = (metadata.candidatesTokenCount ?? 0) + thoughts;
@@ -72,11 +90,16 @@ function usageOf(metadata: NonNullable<GenerateContentResponse["usageMetadata"]>
     (metadata.promptTokenCount ?? 0) + (metadata.toolUsePromptTokenCount ?? 0),
     (metadata.totalTokenCount ?? 0) - outputTokens,
   );
+  const written =
+    paysCacheWrites && inputTokens >= MIN_CACHED_INPUT_TOKENS
+      ? Math.max(0, inputTokens - cached - UNCACHED_TAIL_TOKENS)
+      : 0;
   const usage: Usage = {
     inputTokens,
     outputTokens,
     ...(thoughts ? { reasoningTokens: thoughts } : {}),
     ...(cached ? { cacheReadTokens: cached } : {}),
+    ...(written ? { cacheWriteTokens: written } : {}),
   };
   assertValidUsage(usage);
   return usage;
@@ -87,7 +110,8 @@ function sameUsage(a: Usage, b: Usage): boolean {
     a.inputTokens === b.inputTokens &&
     a.outputTokens === b.outputTokens &&
     a.reasoningTokens === b.reasoningTokens &&
-    a.cacheReadTokens === b.cacheReadTokens
+    a.cacheReadTokens === b.cacheReadTokens &&
+    a.cacheWriteTokens === b.cacheWriteTokens
   );
 }
 
@@ -137,7 +161,7 @@ export function* eventsFromGeminiChunk(
   acc: StreamAccumulator,
 ): Generator<StreamEvent> {
   if (chunk.usageMetadata) {
-    const usage = usageOf(chunk.usageMetadata);
+    const usage = usageOf(chunk.usageMetadata, acc.paysCacheWrites);
     if (!sameUsage(usage, acc.usage)) {
       acc.usage = usage;
       yield { type: "usage", usage };
