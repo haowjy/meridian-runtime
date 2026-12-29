@@ -26,9 +26,9 @@
  *   message. ID, name, and arguments for the same index can be split across
  *   multiple chunks.
  * - There is NO separate reasoning channel in the OpenAI Chat Completions
- *   protocol. Any `reasoning_content` handling (e.g., DeepSeek) is
- *   provider-specific and outside the OpenAI SDK surface — it is accessed via
- *   untyped property access on the delta object.
+ *   protocol. `reasoning_content` (e.g., DeepSeek) and OpenRouter's `reasoning`
+ *   and `reasoning_details` are provider-specific and outside the OpenAI SDK
+ *   surface — they are read via untyped property access on the delta object.
  */
 
 import type {
@@ -48,8 +48,8 @@ interface StreamAccumulator {
   contentParts: ContentPart[];
   textBuffer: string;
   reasoningBuffer: string;
-  /** The host's `reasoningField`. Set, the thinking is marked with who wrote it, to go back to it. */
-  reasoningField: string | undefined;
+  /** Present for a host with `reasoningDetails`: what goes back to the model that wrote it. */
+  reasoningDetails: ReasoningDetail[] | undefined;
   // Chat Completions streams tool calls as an array of deltas keyed by
   // `tool_calls[].index` — a required field on Delta.ToolCall (SDK-confirmed).
   // The same index receives the id/name and successive argument JSON fragments,
@@ -68,13 +68,13 @@ function emptyUsage(): Usage {
 export function createStreamAccumulator(
   model: string,
   provider: string,
-  reasoningField?: string,
+  readsDetails?: true,
 ): StreamAccumulator {
   return {
     contentParts: [],
     textBuffer: "",
     reasoningBuffer: "",
-    reasoningField,
+    reasoningDetails: readsDetails ? [] : undefined,
     toolCalls: new Map(),
     usage: emptyUsage(),
     // Null until a choice names its finish: a body that ends before it was cut, not finished.
@@ -97,12 +97,17 @@ export function flushTextBuffer(acc: StreamAccumulator): void {
 export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
   // Chat Completions has no final response object with reconstructed content, so
   // the GenerateResult is built entirely from accumulated deltas.
-  if (acc.reasoningBuffer) {
+  if (acc.reasoningBuffer || acc.reasoningDetails?.length) {
     acc.contentParts.push({
       type: "reasoning",
       text: acc.reasoningBuffer,
-      ...(acc.reasoningField
-        ? { providerOptions: { meridian: { provider: acc.provider, model: acc.model } } }
+      ...(acc.reasoningDetails?.length
+        ? {
+            providerOptions: {
+              meridian: { provider: acc.provider, model: acc.model },
+              openrouter: { reasoning_details: acc.reasoningDetails },
+            },
+          }
         : {}),
     });
     acc.reasoningBuffer = "";
@@ -171,6 +176,22 @@ export function mapFinishReason(
   return "end_turn";
 }
 
+/** One of OpenRouter's `reasoning_details`, kept with every field it came with. */
+type ReasoningDetail = Record<string, unknown>;
+
+/** Joins a streamed fragment to the block it continues. Encrypted data and signed blocks are whole. */
+function addDetail(details: ReasoningDetail[], next: ReasoningDetail): void {
+  const last = details.at(-1);
+  const field = { "reasoning.text": "text", "reasoning.summary": "summary" }[String(next.type)];
+  if (!field || !last || last.type !== next.type || last.index !== next.index || last.signature) {
+    details.push({ ...next });
+    return;
+  }
+  const joined = `${last[field] ?? ""}${next[field] ?? ""}`;
+  for (const [key, value] of Object.entries(next)) if (value != null) last[key] = value;
+  last[field] = joined;
+}
+
 export function* eventsFromOpenAIChunk(
   chunk: {
     id?: string;
@@ -232,10 +253,19 @@ export function* eventsFromOpenAIChunk(
   if (!choice) return;
 
   // Compatible providers carry visible thinking in an extension of the delta.
-  const reasoningContent = (choice.delta as Record<string, unknown> | undefined)?.[
-    acc.reasoningField ?? "reasoning_content"
-  ];
-  if (typeof reasoningContent === "string" && reasoningContent) {
+  const extension = choice.delta as Record<string, unknown> | undefined;
+  if (acc.reasoningDetails && Array.isArray(extension?.reasoning_details)) {
+    for (const detail of extension.reasoning_details) addDetail(acc.reasoningDetails, detail);
+  }
+  const reasoningContent = acc.reasoningDetails
+    ? extension?.reasoning
+    : extension?.reasoning_content;
+  // OpenRouter spells thinking that came only encrypted as this text.
+  if (
+    typeof reasoningContent === "string" &&
+    reasoningContent &&
+    reasoningContent !== "[REDACTED]"
+  ) {
     acc.reasoningBuffer += reasoningContent;
     yield { type: "reasoning.delta", text: reasoningContent };
   }

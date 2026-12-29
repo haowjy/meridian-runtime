@@ -20,8 +20,8 @@
  *   (this wire spells it); `default` sends nothing (the model's default applies).
  * - No prompt-cache marks are sent: the models on this adapter cache automatically. The
  *   conversation key goes out only under the field the host names (`promptCacheKeyField`).
- * - Thinking goes back only under the field the host names (`reasoningField`), and only to the
- *   provider and model that wrote it.
+ * - Thinking goes back only to a host with `reasoningDetails`, only to the provider and model that
+ *   wrote it, and not when the call switches thinking off.
  */
 import type OpenAI from "openai";
 
@@ -40,7 +40,7 @@ import { wireMediaSource } from "../../domain/media.js";
 type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 type ChatContentPart = OpenAI.Chat.Completions.ChatCompletionContentPart;
 type MediaTarget = Pick<ModelInfo, "wire" | "imageLinks">;
-type MapTarget = MediaTarget & Pick<ModelInfo, "id" | "provider"> & { reasoningField?: string };
+type MapTarget = MediaTarget & Pick<ModelInfo, "id" | "provider"> & { replaysThinking: boolean };
 
 function textFromParts(parts: readonly ContentPart[]): string {
   return parts
@@ -158,21 +158,27 @@ function mapMessages(messages: Message[], target: MapTarget): ChatMessage[] {
   return mapped;
 }
 
-/** An assistant message's own thinking, under the host's field for it. */
+/**
+ * Thinking a stopped reply left without its signature: Claude and Gemini refuse it.
+ * OpenRouter's `format` says whose thinking it is.
+ */
+const isUnsigned = ({ type, format, signature }: Record<string, unknown>) =>
+  type === "reasoning.text" && !signature && /^(anthropic|google)/.test(String(format));
+
+/** An assistant message's own thinking, as OpenRouter streamed it. */
 function mapThinking(
   parts: readonly ContentPart[],
-  { reasoningField, provider, id }: MapTarget,
-): Record<string, string> {
-  if (!reasoningField) return {};
-  const thinking = parts
-    .filter((p) => p.type === "reasoning")
-    .filter(({ providerOptions }) => {
-      const origin = providerOptions?.meridian;
-      return origin?.provider === provider && origin?.model === id;
-    })
-    .map((p) => p.text)
-    .join("");
-  return thinking ? { [reasoningField]: thinking } : {};
+  { replaysThinking, provider, id }: MapTarget,
+): { reasoning_details?: unknown[] } {
+  if (!replaysThinking) return {};
+  const details = parts.flatMap((part) => {
+    if (part.type !== "reasoning") return [];
+    const { meridian, openrouter } = part.providerOptions ?? {};
+    if (meridian?.provider !== provider || meridian?.model !== id) return [];
+    const kept = openrouter?.reasoning_details;
+    return Array.isArray(kept) ? kept.filter((detail) => !isUnsigned(detail)) : [];
+  });
+  return details.length > 0 ? { reasoning_details: details } : {};
 }
 
 /**
@@ -185,8 +191,8 @@ function mapThinking(
 function mapMessage(message: Message, target: MapTarget): ChatMessage | null {
   if (message.role === "system") return mapSystemMessage(message);
 
+  const thinking = message.role === "assistant" ? mapThinking(message.content, target) : {};
   if (message.role === "assistant") {
-    const thinking = mapThinking(message.content, target);
     const toolUses = message.content.filter((p) => p.type === "tool_use");
     if (toolUses.length > 0) {
       return {
@@ -203,14 +209,13 @@ function mapMessage(message: Message, target: MapTarget): ChatMessage | null {
         })),
       };
     }
-    const content = textFromParts(message.content);
-    return content ? { ...thinking, role: "assistant", content } : null;
   }
 
   const content = mapContentParts(message.content, target);
   if (!hasContent(content)) return null;
 
   return {
+    ...thinking,
     role: message.role,
     content,
   } as OpenAI.Chat.Completions.ChatCompletionMessageParam;
@@ -255,7 +260,7 @@ export function toOpenAIChatCompletionParams(
     "id" | "provider" | "providerModelId" | "wire" | "imageLinks" | "extraBody"
   >,
   call: ResolvedCall,
-  options?: { continuousUsageStats?: true; promptCacheKeyField?: string; reasoningField?: string },
+  options?: { continuousUsageStats?: true; promptCacheKeyField?: string; reasoningDetails?: true },
 ): OpenAI.Chat.Completions.ChatCompletionCreateParams {
   return {
     // Host-configured fields come first, so neither can replace a field the gateway sets below.
@@ -266,7 +271,8 @@ export function toOpenAIChatCompletionParams(
     model: model.providerModelId ?? model.id,
     messages: mapMessages(request.messages, {
       ...model,
-      reasoningField: options?.reasoningField,
+      replaysThinking:
+        Boolean(options?.reasoningDetails) && mapReasoningEffort(call.reasoning) !== "none",
     }),
     tools: mapTools(request.tools),
     reasoning_effort: mapReasoningEffort(call.reasoning),
