@@ -159,8 +159,8 @@ function mapMessages(messages: Message[], target: MapTarget): ChatMessage[] {
   return mapped;
 }
 
-/** OpenRouter's names for models that refuse thinking without its signature, as a stopped reply leaves it. */
-const REFUSES_UNSIGNED = /^~?(anthropic\/|google\/gemini)/;
+/** OpenRouter's names for Gemini, which takes back only the thinking that carries its signature. */
+const GEMINI = /^~?google\/gemini/;
 
 /** An assistant message's own thinking, as OpenRouter streamed it. */
 function mapThinking(
@@ -168,16 +168,14 @@ function mapThinking(
   { replaysThinking, provider, id, providerModelId }: MapTarget,
 ): { reasoning_details?: unknown[] } {
   if (!replaysThinking) return {};
-  const refusesUnsigned = REFUSES_UNSIGNED.test(providerModelId ?? id);
+  const isGemini = GEMINI.test(providerModelId ?? id);
   const details = parts.flatMap((part) => {
     if (part.type !== "reasoning") return [];
     const { meridian, openrouter } = part.providerOptions ?? {};
     if (meridian?.provider !== provider || meridian?.model !== id) return [];
     const kept = openrouter?.reasoning_details;
     return Array.isArray(kept)
-      ? kept.filter(
-          ({ type, signature }) => !(refusesUnsigned && type === "reasoning.text" && !signature),
-        )
+      ? kept.filter(({ type, signature }) => !(isGemini && type === "reasoning.text" && !signature))
       : [];
   });
   return details.length > 0 ? { reasoning_details: details } : {};

@@ -113,6 +113,14 @@ export function estimateModelPartTokens(part: unknown, tokenizer: TokenizerFamil
           : FILE_PART_TOKEN_ESTIMATE;
     return fixed + estimateModelJsonTokens({ ...rest, source: sourceWithoutPayload }, tokenizer);
   }
+  if (record.type === "reasoning") {
+    const options = record.providerOptions as Record<string, Record<string, unknown>> | undefined;
+    if (options?.openrouter?.reasoning_details) {
+      // The details hold the text again, and only they go back.
+      const { text: _shown, ...sent } = record;
+      return estimateModelJsonTokens(sent, tokenizer);
+    }
+  }
   if (record.type === "tool_result" && Array.isArray(record.content)) {
     const { content, ...envelope } = record;
     return (

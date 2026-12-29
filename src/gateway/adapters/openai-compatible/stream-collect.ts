@@ -48,7 +48,9 @@ interface StreamAccumulator {
   contentParts: ContentPart[];
   textBuffer: string;
   reasoningBuffer: string;
-  /** Present for a host with `reasoningDetails`: what goes back to the model that wrote it. */
+  /** Where the host streams visible thinking. */
+  reasoningField: "reasoning" | "reasoning_content";
+  /** Present when thinking goes back to the model that wrote it. */
   reasoningDetails: ReasoningDetail[] | undefined;
   // Chat Completions streams tool calls as an array of deltas keyed by
   // `tool_calls[].index` — a required field on Delta.ToolCall (SDK-confirmed).
@@ -65,16 +67,25 @@ function emptyUsage(): Usage {
   return { inputTokens: 0, outputTokens: 0 };
 }
 
+/**
+ * OpenRouter's names for Claude. Its thinking is shown but not kept: Claude can refuse it once the
+ * system prompt, tools or an earlier message changed, and Chat Completions has no way to ask for such
+ * blocks to be dropped, as the Anthropic adapter does.
+ */
+const CLAUDE = /^~?anthropic\//;
+
 export function createStreamAccumulator(
   model: string,
   provider: string,
-  readsDetails?: true,
+  /** Set for a host with `reasoningDetails`: the name it knows the model by. */
+  openRouterName?: string,
 ): StreamAccumulator {
   return {
     contentParts: [],
     textBuffer: "",
     reasoningBuffer: "",
-    reasoningDetails: readsDetails ? [] : undefined,
+    reasoningField: openRouterName ? "reasoning" : "reasoning_content",
+    reasoningDetails: openRouterName && !CLAUDE.test(openRouterName) ? [] : undefined,
     toolCalls: new Map(),
     usage: emptyUsage(),
     // Null until a choice names its finish: a body that ends before it was cut, not finished.
@@ -186,7 +197,8 @@ type ReasoningDetail = Record<string, unknown>;
 function addDetail(details: ReasoningDetail[], next: ReasoningDetail): void {
   const last = details.at(-1);
   const field = { "reasoning.text": "text", "reasoning.summary": "summary" }[String(next.type)];
-  if (!field || !last || last.type !== next.type || last.signature) {
+  const another = last?.id != null && next.id != null && last.id !== next.id;
+  if (!field || !last || last.type !== next.type || last.signature || another) {
     details.push({ ...next });
     return;
   }
@@ -261,9 +273,7 @@ export function* eventsFromOpenAIChunk(
     for (const detail of extension.reasoning_details)
       if (detail) addDetail(acc.reasoningDetails, detail);
   }
-  const reasoningContent = acc.reasoningDetails
-    ? extension?.reasoning
-    : extension?.reasoning_content;
+  const reasoningContent = extension?.[acc.reasoningField];
   // OpenRouter spells thinking that came only encrypted as this text.
   if (
     typeof reasoningContent === "string" &&

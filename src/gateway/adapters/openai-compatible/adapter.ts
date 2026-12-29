@@ -43,7 +43,11 @@ export function createOpenAICompatibleAdapter(config: ProviderConfig): ProviderA
 
   return {
     stream(request, model, call, options) {
-      const acc = createStreamAccumulator(model.id, providerId, config.reasoningDetails);
+      const acc = createStreamAccumulator(
+        model.id,
+        providerId,
+        config.reasoningDetails && (model.providerModelId ?? model.id),
+      );
       const { client, fetch: baseFetch } = clientFor(request);
       const attemptClient = options?.onProgress
         ? client.withOptions({ fetch: withBodyProgress(baseFetch, options.onProgress) })

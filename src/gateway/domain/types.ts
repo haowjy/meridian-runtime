@@ -500,7 +500,8 @@ export interface ProviderConfig {
   /**
    * The host speaks OpenRouter's `reasoning` and `reasoning_details`: it streams a model's thinking in
    * both, and takes the details back, signatures and encrypted data included. Set, thinking goes back
-   * to the model that wrote it, which some models need between tool calls. Unset, visible thinking is
+   * to the model that wrote it, which some models need between tool calls, except to Claude, which can
+   * refuse it after a change to the prompt. Unset, visible thinking is
    * read from `reasoning_content` and none is sent back, since strict endpoints reject unknown
    * fields. Only the `openai-compatible` adapter reads this.
    */
