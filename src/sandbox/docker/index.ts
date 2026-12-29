@@ -29,6 +29,18 @@ export interface DockerSandboxBackendOptions {
 /** How long a killed command's process group has after SIGTERM before SIGKILL. */
 const KILL_GRACE_MS = 2_000;
 
+/**
+ * Runs `$1` as the leader of its own process group and prints the group's id as the first line of
+ * stderr, which keeps the container's filesystem untouched. runc already starts a `docker exec`
+ * process as a leader; OrbStack leaves it in group 0. `setsid` runs only in the second case: called
+ * by a leader it forks, and the exit code is lost.
+ */
+const OWN_GROUP = `
+read -r _ _ _ _ group _ < /proc/$$/stat
+[ "$group" = $$ ] && own= || own=setsid
+exec $own bash -c 'echo $$ >&2; exec bash -c "$1"' _ "$1"
+`;
+
 /** Exit codes reserved by our container file helper scripts. */
 const EXIT_MISSING = 44;
 const EXIT_TOO_LARGE = 45;
@@ -187,10 +199,7 @@ function createDockerSandbox(
         for (const [key, value] of Object.entries({ ...spec.env, ...request.env })) {
           args.push("-e", `${key}=${value}`);
         }
-        // `docker exec` starts its process as a process group leader, and `exec` keeps that pid, so
-        // `$$` is the command's process group. It arrives as the first line of stderr, which keeps
-        // the container's filesystem untouched.
-        args.push(id, "bash", "-c", 'echo $$ >&2; exec bash -c "$1"', "_", request.command);
+        args.push(id, "bash", "-c", OWN_GROUP, "_", request.command);
 
         const child = spawn(docker, args, { stdio: ["pipe", "pipe", "pipe"] });
         child.stdin.on("error", () => {});

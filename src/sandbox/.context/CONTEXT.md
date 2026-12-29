@@ -51,11 +51,11 @@ Two things a cold reader would get wrong:
 `createDockerSandboxBackend` runs detached Linux containers (`sleep infinity`, `--init`) through the
 local `docker` CLI. Key constraints:
 
-- `docker exec` starts its entrypoint in its own session/process group (`PID == PGID`). The
-  wrapper prints `$$` as the first line of stderr before `exec bash -c`, which keeps that PGID
-  without `setsid -w` (which prints to stderr when killed) or a pid file in the container, so
-  timeouts, aborts, early stops and `destroy` signal `-PGID` inside the container and reap
-  background children.
+- Each command leads its own process group, so timeouts, aborts, early stops and `destroy` signal
+  `-PGID` inside the container and reap background children. runc already starts a `docker exec`
+  that way; OrbStack leaves it in group 0, and there the wrapper starts the command with `setsid`
+  (the image needs it). The wrapper prints the group's id as the first line of stderr. It avoids
+  `setsid -w`, which prints to stderr when killed, and a pid file in the container.
 - Labels are namespaced under `labelNamespace` (default `meridian.sandbox.`) with a `managed=1`
   marker plus `scope.<k>=<v>` from `options.scope` so `list()` returns only containers belonging to
   this backend's deployment scope.

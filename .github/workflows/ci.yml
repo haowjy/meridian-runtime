@@ -21,4 +21,6 @@ jobs:
           node-version: 26.13.1
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The Docker sandbox's tests are skipped when this image is missing.
+      - run: docker pull debian:bookworm-slim
       - run: pnpm check
