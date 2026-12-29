@@ -23,10 +23,11 @@ const CALL: ResolvedCall = { cacheTtlSeconds: null, longCacheWrites: false, reas
 const target = (
   id: string,
   v3 = true,
-): Pick<ModelInfo, "id" | "provider" | "wire" | "functionCallIds"> => ({
+): Pick<ModelInfo, "id" | "provider" | "wire" | "functionCallIds" | "promptCache"> => ({
   id,
   provider: "gemini",
   wire: "gemini",
+  promptCache: { kind: "automatic", shortTtlSeconds: null, longTtlSeconds: null },
   ...(v3 ? { functionCallIds: true as const } : {}),
 });
 const IMAGE: MediaPart = {
@@ -195,7 +196,7 @@ describe("Gemini request mapping", () => {
 
 describe("Gemini stream folding", () => {
   const fold = (...chunks: object[]) => {
-    const acc = createStreamAccumulator({ id: "gemini-3-x" }, "gemini");
+    const acc = createStreamAccumulator({ id: "gemini-3-x" }, "gemini", CALL);
     const events = chunks.flatMap((chunk) => [
       ...eventsFromGeminiChunk(chunk as GenerateContentResponse, acc),
     ]);

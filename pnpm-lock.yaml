@@ -182,8 +182,8 @@ importers:
         specifier: ^0.3.0
         version: 0.3.0
       '@google/genai':
-        specifier: ^3.3.0
-        version: 3.3.0
+        specifier: ^3.12.0
+        version: 3.12.0
       '@jitl/quickjs-wasmfile-release-sync':
         specifier: 0.32.0
         version: 0.32.0
@@ -345,8 +345,8 @@ packages:
     bundledDependencies:
       - '@fly/client-signals'
 
-  '@google/genai@3.3.0':
-    resolution: {integrity: sha512-XLjXedj0X8UrULZz1GnlTMSQxBDFdr+NCKZkOBaSVVYqmK30C6FCnKW31Ppn0ItO9DpNspCHFui257kPNpumKQ==}
+  '@google/genai@3.12.0':
+    resolution: {integrity: sha512-q3R6b2ROsL2NBT+JJkYwGdLPgrdozU9JX7qZXBfjwKWX6M6+zLI7P37etxrbR9EIHOo9UR0+kVyrIrPUq/virg==}
     engines: {node: '>=22.0.0'}
     peerDependencies:
       '@modelcontextprotocol/sdk': ^1.25.2
@@ -1597,7 +1597,7 @@ snapshots:
 
   '@fly/sprites@0.3.0': {}
 
-  '@google/genai@3.3.0':
+  '@google/genai@3.12.0':
     dependencies:
       google-auth-library: 10.9.1
       p-retry: 4.6.2

@@ -15,15 +15,17 @@
  *   provider/model pair that issued it. Gemini 3 rejects a replayed function-call step whose
  *   first call carries no signature (history from another model, or one with its thinking removed), so that
  *   call gets Google's validator-bypass value only on endpoints that accept it.
- * - Prompt caching is implicit: no mark and no TTL is sent.
+ * - Prompt caching is automatic and its lifetime can't be chosen: the only thing a request can say
+ *   is not to write to the cache, which a `none` call says where writes are paid.
  */
-import type {
-  Content,
-  FunctionResponse,
-  FunctionResponsePart,
-  GenerateContentConfig,
-  Part,
-  ThinkingConfig,
+import {
+  type Content,
+  type FunctionResponse,
+  type FunctionResponsePart,
+  type GenerateContentConfig,
+  type Part,
+  RequestCacheControlMode,
+  type ThinkingConfig,
 } from "@google/genai";
 import type {
   ContentPart,
@@ -41,16 +43,22 @@ import { ToolCallPairing } from "../../helpers/tool-call-pairing.js";
 /** Google's documented value that skips signature validation on a replayed function call. */
 const SKIP_SIGNATURE_VALIDATION = "skip_thought_signature_validator";
 
-/** Reject, at gateway creation, a model with a cache lifetime: implicit caching documents none to send. */
+/** The one lifetime Gemini documents: 5 minutes, on models that bill cache writes (Gemini 4). */
+const CACHE_TTL_SECONDS = 5 * 60;
+
+/** Reject, at gateway creation, a model with a lifetime other than Gemini's; null means it documents none. */
 export function assertCacheTtlsOnWire(model: Pick<ModelInfo, "id" | "promptCache">): void {
-  if (model.promptCache.shortTtlSeconds !== null || model.promptCache.longTtlSeconds !== null) {
-    throw new Error(
-      `Gemini implicit caching has no lifetime to send; ${model.id} must declare none`,
-    );
+  for (const ttl of [model.promptCache.shortTtlSeconds, model.promptCache.longTtlSeconds]) {
+    if (ttl !== null && ttl !== CACHE_TTL_SECONDS) {
+      throw new Error(`Gemini prompt cache TTLs for ${model.id} must be 5m or null`);
+    }
   }
 }
 
-type Target = Pick<ModelInfo, "id" | "providerModelId" | "provider" | "wire" | "functionCallIds">;
+type Target = Pick<
+  ModelInfo,
+  "id" | "providerModelId" | "provider" | "wire" | "functionCallIds" | "promptCache"
+>;
 
 function mediaPart(part: MediaPart, target: Target): Part {
   const media = wireMediaSource(target, part);
@@ -315,6 +323,10 @@ export function toGeminiParams(
         ? {}
         : { maxOutputTokens: request.maxOutputTokens }),
       thinkingConfig: mapThinking(call.reasoning),
+      // Only for a model with a lifetime: Vertex, whose models declare none, doesn't take the field.
+      ...(request.promptCacheRetention === "none" && model.promptCache.shortTtlSeconds !== null
+        ? { cacheControl: { mode: RequestCacheControlMode.OFF } }
+        : {}),
       // The gateway owns the loop and the request count: no SDK tool loop, no re-sent requests.
       automaticFunctionCalling: { disable: true },
       automaticContinuation: false,

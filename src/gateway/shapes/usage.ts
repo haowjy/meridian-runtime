@@ -26,7 +26,10 @@
  * - OpenAI-Chat-Compatible: `usage.prompt_tokens` / `usage.completion_tokens`,
  *   reasoning from `completion_tokens_details.reasoning_tokens`.
  *
- * Optional fields: only set when the provider reports a positive (>0) value.
+ * - Gemini: `promptTokenCount` already includes the cached part. It reports no cache writes, so
+ *   `cacheWriteTokens` is inferred for the models that bill them.
+ *
+ * Optional fields: only set when the value is positive (>0).
  */
 export interface Usage {
   inputTokens: number;
