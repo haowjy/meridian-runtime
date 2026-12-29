@@ -146,9 +146,11 @@ The dev mock answers with a queued script step or its default response, never by
 says: a phrase it reacted to would be one host's, and another host's prompt could set it off. The
 default response is tool-free; `times` belongs only to the script queue.
 
-The compatible accumulator persists visible `reasoning_content` as a canonical
-reasoning part before text and tools. This carries no provider signature or
-replay metadata. Like text, it is included in the adapter's partial result on cancellation;
+The compatible accumulator persists visible thinking (`reasoning_content`) as a canonical
+reasoning part before text and tools. With `ProviderConfig.reasoningDetails` it reads OpenRouter's
+`reasoning` instead, and keeps its `reasoning_details` with the provider and model they came from. Those
+go back, not the text: OpenRouter makes thinking blocks of plain text, and Claude refuses one without its
+signature. Like text, it is included in the adapter's partial result on cancellation;
 whether to keep it is the caller's choice. This does not change
 the gateway's reasoning-only retry rule. The Chat Completions protocol does not
 supply arbitrary block positions.
@@ -317,7 +319,8 @@ Adapters translate only where their wire spells a level differently. OpenAI Resp
 `summary: "auto"` (`none` without the summary); it streams `response.reasoning_summary_text.delta`
 (falling back to `item.summary`), replays encrypted reasoning and message `phase` only on an exact
 provider/model match, and preserves interleaved assistant part order. `openai-compatible` sends every level as
-`reasoning_effort`, `none` included, and does not replay reasoning. Gemini sends `thinkingLevel`
+`reasoning_effort`, `none` included, and replays thinking only to a host with
+`ProviderConfig.reasoningDetails`, on an exact provider/model match. Gemini sends `thinkingLevel`
 upper-cased and `none` as `thinkingBudget: 0`.
 
 Anthropic uses beta Messages and appends `thinking-binding-controls-2026-08-01` to the outgoing

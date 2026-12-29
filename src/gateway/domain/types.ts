@@ -497,6 +497,14 @@ export interface ProviderConfig {
    * replace a field the gateway sets.
    */
   promptCacheKeyField?: string;
+  /**
+   * The host speaks OpenRouter's `reasoning` and `reasoning_details`: it streams a model's thinking in
+   * both, and takes the details back, signatures and encrypted data included. Set, thinking goes back
+   * to the model that wrote it, which some models need between tool calls. Unset, visible thinking is
+   * read from `reasoning_content` and none is sent back, since strict endpoints reject unknown
+   * fields. Only the `openai-compatible` adapter reads this.
+   */
+  reasoningDetails?: true;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
   skipThoughtSignatureValidator?: boolean;
   /**

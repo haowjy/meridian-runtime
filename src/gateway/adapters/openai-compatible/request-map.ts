@@ -20,6 +20,8 @@
  *   (this wire spells it); `default` sends nothing (the model's default applies).
  * - No prompt-cache marks are sent: the models on this adapter cache automatically. The
  *   conversation key goes out only under the field the host names (`promptCacheKeyField`).
+ * - Thinking goes back only to a host with `reasoningDetails`, only to the provider and model that
+ *   wrote it, and not when the call switches thinking off.
  */
 import type OpenAI from "openai";
 
@@ -38,6 +40,8 @@ import { wireMediaSource } from "../../domain/media.js";
 type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 type ChatContentPart = OpenAI.Chat.Completions.ChatCompletionContentPart;
 type MediaTarget = Pick<ModelInfo, "wire" | "imageLinks">;
+type MapTarget = MediaTarget &
+  Pick<ModelInfo, "id" | "provider" | "providerModelId"> & { replaysThinking: boolean };
 
 function textFromParts(parts: readonly ContentPart[]): string {
   return parts
@@ -133,7 +137,7 @@ function toolMediaMessage(
 }
 
 /** Map a message list; a run of tool messages is followed by one user message with their media. */
-function mapMessages(messages: Message[], target: MediaTarget): ChatMessage[] {
+function mapMessages(messages: Message[], target: MapTarget): ChatMessage[] {
   const mapped: ChatMessage[] = [];
   for (let i = 0; i < messages.length; i++) {
     if (messages[i].role !== "tool") {
@@ -155,6 +159,30 @@ function mapMessages(messages: Message[], target: MediaTarget): ChatMessage[] {
   return mapped;
 }
 
+/** OpenRouter's names for models that refuse thinking without its signature, as a stopped reply leaves it. */
+const REFUSES_UNSIGNED = /^~?(anthropic\/|google\/gemini)/;
+
+/** An assistant message's own thinking, as OpenRouter streamed it. */
+function mapThinking(
+  parts: readonly ContentPart[],
+  { replaysThinking, provider, id, providerModelId }: MapTarget,
+): { reasoning_details?: unknown[] } {
+  if (!replaysThinking) return {};
+  const refusesUnsigned = REFUSES_UNSIGNED.test(providerModelId ?? id);
+  const details = parts.flatMap((part) => {
+    if (part.type !== "reasoning") return [];
+    const { meridian, openrouter } = part.providerOptions ?? {};
+    if (meridian?.provider !== provider || meridian?.model !== id) return [];
+    const kept = openrouter?.reasoning_details;
+    return Array.isArray(kept)
+      ? kept.filter(
+          ({ type, signature }) => !(refusesUnsigned && type === "reasoning.text" && !signature),
+        )
+      : [];
+  });
+  return details.length > 0 ? { reasoning_details: details } : {};
+}
+
 /**
  * Map a canonical Message to a Chat Completions message param.
  *
@@ -162,13 +190,15 @@ function mapMessages(messages: Message[], target: MediaTarget): ChatMessage[] {
  * other roles pass through directly. Messages with empty content are
  * filtered out (null return).
  */
-function mapMessage(message: Message, target: MediaTarget): ChatMessage | null {
+function mapMessage(message: Message, target: MapTarget): ChatMessage | null {
   if (message.role === "system") return mapSystemMessage(message);
 
+  const thinking = message.role === "assistant" ? mapThinking(message.content, target) : {};
   if (message.role === "assistant") {
     const toolUses = message.content.filter((p) => p.type === "tool_use");
     if (toolUses.length > 0) {
       return {
+        ...thinking,
         role: "assistant",
         content: textFromParts(message.content) || null,
         tool_calls: toolUses.map((tu) => ({
@@ -187,6 +217,7 @@ function mapMessage(message: Message, target: MediaTarget): ChatMessage | null {
   if (!hasContent(content)) return null;
 
   return {
+    ...thinking,
     role: message.role,
     content,
   } as OpenAI.Chat.Completions.ChatCompletionMessageParam;
@@ -226,9 +257,12 @@ function mapReasoningEffort(
  */
 export function toOpenAIChatCompletionParams(
   request: GenerateRequest,
-  model: Pick<ModelInfo, "id" | "providerModelId" | "wire" | "imageLinks" | "extraBody">,
+  model: Pick<
+    ModelInfo,
+    "id" | "provider" | "providerModelId" | "wire" | "imageLinks" | "extraBody"
+  >,
   call: ResolvedCall,
-  options?: { continuousUsageStats?: true; promptCacheKeyField?: string },
+  options?: { continuousUsageStats?: true; promptCacheKeyField?: string; reasoningDetails?: true },
 ): OpenAI.Chat.Completions.ChatCompletionCreateParams {
   return {
     // Host-configured fields come first, so neither can replace a field the gateway sets below.
@@ -237,7 +271,11 @@ export function toOpenAIChatCompletionParams(
       ? { [options.promptCacheKeyField]: request.promptCacheKey }
       : {}),
     model: model.providerModelId ?? model.id,
-    messages: mapMessages(request.messages, model),
+    messages: mapMessages(request.messages, {
+      ...model,
+      replaysThinking:
+        Boolean(options?.reasoningDetails) && mapReasoningEffort(call.reasoning) !== "none",
+    }),
     tools: mapTools(request.tools),
     reasoning_effort: mapReasoningEffort(call.reasoning),
     stream: true,
