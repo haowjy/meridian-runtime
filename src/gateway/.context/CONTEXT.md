@@ -149,8 +149,9 @@ default response is tool-free; `times` belongs only to the script queue.
 The compatible accumulator persists visible thinking (`reasoning_content`) as a canonical
 reasoning part before text and tools. With `ProviderConfig.reasoningDetails` it reads OpenRouter's
 `reasoning` instead, and keeps its `reasoning_details` with the provider and model they came from. Those
-go back, not the text: OpenRouter makes thinking blocks of plain text, and Claude refuses one without its
-signature. Like text, it is included in the adapter's partial result on cancellation;
+go back, not the text, which would lose signatures. Claude's thinking on OpenRouter is only shown: Claude can
+refuse it once anything before it changed, and Chat Completions can't send the `drop_block` that the Anthropic
+adapter sends. Like text, thinking is included in the adapter's partial result on cancellation;
 whether to keep it is the caller's choice. This does not change
 the gateway's reasoning-only retry rule. The Chat Completions protocol does not
 supply arbitrary block positions.
