@@ -40,7 +40,8 @@ import { wireMediaSource } from "../../domain/media.js";
 type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 type ChatContentPart = OpenAI.Chat.Completions.ChatCompletionContentPart;
 type MediaTarget = Pick<ModelInfo, "wire" | "imageLinks">;
-type MapTarget = MediaTarget & Pick<ModelInfo, "id" | "provider"> & { replaysThinking: boolean };
+type MapTarget = MediaTarget &
+  Pick<ModelInfo, "id" | "provider" | "providerModelId"> & { replaysThinking: boolean };
 
 function textFromParts(parts: readonly ContentPart[]): string {
   return parts
@@ -158,25 +159,26 @@ function mapMessages(messages: Message[], target: MapTarget): ChatMessage[] {
   return mapped;
 }
 
-/**
- * Thinking a stopped reply left without its signature: Claude and Gemini refuse it.
- * OpenRouter's `format` says whose thinking it is.
- */
-const isUnsigned = ({ type, format, signature }: Record<string, unknown>) =>
-  type === "reasoning.text" && !signature && /^(anthropic|google)/.test(String(format));
+/** OpenRouter's names for models that refuse thinking without its signature, as a stopped reply leaves it. */
+const REFUSES_UNSIGNED = /^~?(anthropic\/|google\/gemini)/;
 
 /** An assistant message's own thinking, as OpenRouter streamed it. */
 function mapThinking(
   parts: readonly ContentPart[],
-  { replaysThinking, provider, id }: MapTarget,
+  { replaysThinking, provider, id, providerModelId }: MapTarget,
 ): { reasoning_details?: unknown[] } {
   if (!replaysThinking) return {};
+  const refusesUnsigned = REFUSES_UNSIGNED.test(providerModelId ?? id);
   const details = parts.flatMap((part) => {
     if (part.type !== "reasoning") return [];
     const { meridian, openrouter } = part.providerOptions ?? {};
     if (meridian?.provider !== provider || meridian?.model !== id) return [];
     const kept = openrouter?.reasoning_details;
-    return Array.isArray(kept) ? kept.filter((detail) => !isUnsigned(detail)) : [];
+    return Array.isArray(kept)
+      ? kept.filter(
+          ({ type, signature }) => !(refusesUnsigned && type === "reasoning.text" && !signature),
+        )
+      : [];
   });
   return details.length > 0 ? { reasoning_details: details } : {};
 }

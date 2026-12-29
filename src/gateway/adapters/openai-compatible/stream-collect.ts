@@ -179,11 +179,14 @@ export function mapFinishReason(
 /** One of OpenRouter's `reasoning_details`, kept with every field it came with. */
 type ReasoningDetail = Record<string, unknown>;
 
-/** Joins a streamed fragment to the block it continues. Encrypted data and signed blocks are whole. */
+/**
+ * Joins a streamed fragment to the block it continues. Encrypted data and signed blocks are whole.
+ * `index` is no guide: OpenRouter can leave it out, or give two blocks the same one.
+ */
 function addDetail(details: ReasoningDetail[], next: ReasoningDetail): void {
   const last = details.at(-1);
   const field = { "reasoning.text": "text", "reasoning.summary": "summary" }[String(next.type)];
-  if (!field || !last || last.type !== next.type || last.index !== next.index || last.signature) {
+  if (!field || !last || last.type !== next.type || last.signature) {
     details.push({ ...next });
     return;
   }
@@ -255,7 +258,8 @@ export function* eventsFromOpenAIChunk(
   // Compatible providers carry visible thinking in an extension of the delta.
   const extension = choice.delta as Record<string, unknown> | undefined;
   if (acc.reasoningDetails && Array.isArray(extension?.reasoning_details)) {
-    for (const detail of extension.reasoning_details) addDetail(acc.reasoningDetails, detail);
+    for (const detail of extension.reasoning_details)
+      if (detail) addDetail(acc.reasoningDetails, detail);
   }
   const reasoningContent = acc.reasoningDetails
     ? extension?.reasoning
