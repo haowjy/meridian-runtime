@@ -1,6 +1,7 @@
 // A PR body's `## Changelog` section: validate it, merge several into one release entry, render
 // that entry into CHANGELOG.md, and read an entry back out for the GitHub Release.
 // A section is either one line `None. <reason>` or `### <Section>` blocks of `- ` bullets.
+import { sectionsOf, withoutCode } from "./markdown.mjs";
 
 export const SECTIONS = [
   "Upgrade notes",
@@ -20,47 +21,16 @@ Entries are rendered from merged PRs' \`## Changelog\` sections by the release j
 // A `<...>` with a space in it, or one of the template's own placeholders, left in an entry.
 const PLACEHOLDER = /<(?:description|placeholder)>|<[^<>\n]*\s[^<>\n]*>|^(?:-\s+)?(?:TODO|TBD)$/i;
 
-// Lines of `body` with comments blanked and, per line, whether it sits inside a code fence.
-function scan(body) {
-  const text = body.replace(/<!--[\s\S]*?(?:-->|$)/g, (comment) => comment.replace(/[^\n]/g, ""));
-  let fence = null;
-  return text.split(/\r?\n/).map((line) => {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/)?.[1];
-    if (fence) {
-      if (marker?.[0] === fence[0] && marker.length >= fence.length) fence = null;
-      return { line, code: true };
-    }
-    if (marker) {
-      fence = marker;
-      return { line, code: true };
-    }
-    return { line, code: false };
-  });
-}
-
-const headingOf = ({ line, code }) => (code ? null : line.match(/^(#{1,6})\s+(.*?)\s*$/));
-
 // Returns { errors, notes } where notes is { none: string } or { sections: [{ name, lines }] }.
 export function parseNotes(body) {
-  const rows = scan(body);
   const errors = [];
-  const starts = rows.flatMap((row, i) => {
-    const heading = headingOf(row);
-    return heading?.[1] === "##" && heading[2] === "Changelog" ? [i] : [];
-  });
-  if (starts.length === 0) {
+  const found = sectionsOf(body).filter((section) => section.name === "Changelog");
+  if (found.length === 0) {
     return { errors: ["no '## Changelog' heading (it must read exactly that)"], notes: null };
   }
-  if (starts.length > 1) errors.push("more than one '## Changelog' section; keep exactly one");
+  if (found.length > 1) errors.push("more than one '## Changelog' section; keep exactly one");
 
-  let end = rows.length;
-  for (let i = starts[0] + 1; i < rows.length; i++) {
-    if (headingOf(rows[i])?.[1].length <= 2) {
-      end = i;
-      break;
-    }
-  }
-  const block = rows.slice(starts[0] + 1, end);
+  const block = found[0].rows;
   const content = block.map((row) => row.line);
   const first = content.findIndex((line) => line.trim());
   if (first < 0) {
@@ -69,10 +39,7 @@ export function parseNotes(body) {
   }
 
   for (const line of content) {
-    const placeholder = line
-      .replace(/`[^`]*`/g, "")
-      .trim()
-      .match(PLACEHOLDER);
+    const placeholder = withoutCode(line).trim().match(PLACEHOLDER);
     if (placeholder) errors.push(`leftover placeholder in: ${line.trim()}`);
   }
 

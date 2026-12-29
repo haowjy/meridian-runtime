@@ -3,7 +3,7 @@
 // would ship it), installs it with plain npm into an empty project, imports every entry under
 // Node, and typechecks the .d.ts files strictly, once with @types/node and once without it for the
 // entries listed in `meridianRuntime.nodeFreeEntries`. An import that only resolves inside the
-// repo, or a Node type leaking into a browser entry, fails here.
+// repo, or a Node type or built-in import leaking into a browser entry, fails here.
 //
 // It runs for two consumers, the repo's toolchain and the floor (TypeScript 6, @types/node 22).
 //
@@ -23,6 +23,20 @@ const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 const args = process.argv.slice(2);
 const keepAt = args.indexOf("--keep");
 const keepDir = keepAt >= 0 ? resolve(args[keepAt + 1]) : undefined;
+
+// Imports `entry` with every Node built-in the package's own files ask for refused. The declarations
+// don't show a built-in that only the implementation uses.
+const importNodeFree = (name, entry) => `
+import { isBuiltin, registerHooks } from "node:module";
+registerHooks({
+  resolve(specifier, context, next) {
+    if (isBuiltin(specifier) && context.parentURL?.includes("/node_modules/${name}/"))
+      throw new Error("${entry} is node-free but " + context.parentURL + " imports " + specifier);
+    return next(specifier, context);
+  },
+});
+await import("${entry}");
+`;
 
 const pkg = readJson(join(repo, "package.json"));
 // Two consumers, each with its own install: the repo's toolchain, and the oldest one the package
@@ -124,7 +138,13 @@ function check() {
       for (const entry of entries) {
         run(
           process.execPath,
-          ["--input-type=module", "-e", `await import(${JSON.stringify(entry)})`],
+          [
+            "--input-type=module",
+            "-e",
+            nodeFree.includes(entry)
+              ? importNodeFree(packed.name, entry)
+              : `await import(${JSON.stringify(entry)})`,
+          ],
           project,
         );
       }
