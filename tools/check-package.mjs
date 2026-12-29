@@ -3,7 +3,7 @@
 // would ship it), installs it with plain npm into an empty project, imports every entry under
 // Node, and typechecks the .d.ts files strictly, once with @types/node and once without it for the
 // entries listed in `meridianRuntime.nodeFreeEntries`. An import that only resolves inside the
-// repo, or a Node type leaking into a browser entry, fails here.
+// repo, or a Node type or built-in import leaking into a browser entry, fails here.
 //
 // It runs for two consumers, the repo's toolchain and the floor (TypeScript 6, @types/node 22).
 //
@@ -13,8 +13,9 @@
 //   --keep leaves the tarball in <dir> (the publish workflow uploads it).
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 
 const repo = resolve(import.meta.dirname, "..");
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { cwd, stdio: "inherit" });
@@ -36,6 +37,24 @@ const consumers = [
   { name: "floor", typescript: "6", typesNode: "22" },
 ];
 
+// The types alone don't show a built-in that only the implementation uses.
+function assertNoNodeImports(entry) {
+  const queue = [join(repo, pkg.exports[entry].default)];
+  const seen = new Set(queue);
+  for (const file of queue) {
+    const code = readFileSync(file, "utf8").replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+    for (const [, name] of code.matchAll(/\b(?:from|import)\s*\(?\s*["']([^"']+)["']/g)) {
+      if (isBuiltin(name))
+        throw new Error(`${entry} is node-free but reaches "${name}" in ${relative(repo, file)}`);
+      const next = name.startsWith(".") && resolve(dirname(file), name);
+      if (next && !seen.has(next)) {
+        seen.add(next);
+        queue.push(next);
+      }
+    }
+  }
+}
+
 function check() {
   const work = mkdtempSync(join(tmpdir(), "package-consumer-"));
   try {
@@ -44,6 +63,7 @@ function check() {
 
     // pnpm pack runs prepack (build).
     run("pnpm", ["pack", "--pack-destination", packDir], repo);
+    for (const entry of pkg.meridianRuntime.nodeFreeEntries) assertNoNodeImports(entry);
     const prefix = `${pkg.name.replace("@", "").replace("/", "-")}-${pkg.version}.tgz`;
     const tarball = join(packDir, prefix);
     const packed = JSON.parse(

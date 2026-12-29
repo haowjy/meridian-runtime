@@ -46,7 +46,8 @@ package; each part is a subpath entry with its source in `src/<part>/`:
   environment stays in that product.
 - **The tarball is the product.** `pnpm check:package` packs the package, installs it with plain npm
   into an empty project, imports every entry and typechecks the declarations, again without
-  `@types/node` for the entries in `meridianRuntime.nodeFreeEntries`. `exports` point at `dist/`
+  `@types/node` for the entries in `meridianRuntime.nodeFreeEntries`, whose code must not import a
+  Node built-in either. `exports` point at `dist/`
   only; a new entry goes in `exports`, and in `nodeFreeEntries` if browsers import it. Dependencies
   carry concrete ranges in `package.json` (no workspace, no `catalog:`).
 - **Choose the simpler system, not the smaller change.** When a case doesn't fit, change the design
@@ -55,7 +56,8 @@ package; each part is a subpath entry with its source in `src/<part>/`:
 
 ## Build and test
 
-`pnpm install`, then `pnpm check` (Biome, typecheck, tests, the tarball check). CI runs the same.
+`pnpm install`, then `pnpm check` (Biome, relative links in Markdown, typecheck, tests, the tarball
+check). CI runs the same.
 
 ## Releasing
 
@@ -123,7 +125,7 @@ creates any missing Release. A version already on npm is not published again. A 
 red. A squash-merged PR titled `release: ...` is an ordinary change; only the bot's
 `release: v<version>` commits are skipped. A tag push starts no workflow.
 
-`pr-body.yml` fails a non-draft PR without a valid `## Changelog` section, and any PR that edits
+`pr-body.yml` fails a non-draft PR whose body doesn't follow the template ([Git](#git)) or that edits
 `CHANGELOG.md`.
 
 **Publishing a tag by hand** (a run failed past recovery, or a backfill): rerun the failed jobs, or
@@ -142,10 +144,15 @@ workflow `release.yml`, environment `npm`.
 
 ## Git
 
-Work on a branch and open a PR; `main` takes PRs only. Start from the
-[PR template](.github/PULL_REQUEST_TEMPLATE.md) so every PR carries its `## Changelog` (what changed
-for a consumer), examples, compatibility notes, and verification. Any model may merge a reviewed PR
-with green CI.
+Work on a branch and open a PR; `main` takes PRs only. Any model may merge a reviewed PR with green
+CI.
+
+Write the body from the [PR template](.github/PULL_REQUEST_TEMPLATE.md) (`gh pr create --body-file`
+does not fill it in) and check it with `pnpm check:pr-body <file>`; without a file it checks this
+branch's PR. It wants every `##` section written, no `<placeholder>` left, and a valid
+`## Changelog`. A PR into `main` also lists under `## References` each spawn whose work it carries
+(ID, agent, model, role), or says `Spawns: none — <reason>`; for another base, pass
+`--base <branch>`.
 
 ## Trying a change in Flow before it is published
 

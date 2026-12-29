@@ -8,12 +8,14 @@
      (issues, PRs, docs, code) instead of assuming the reader remembers it. Say
      each thing once, in the section that owns it.
 
-     Keep every ## section. When a section doesn't apply, keep the heading and
-     write "None." with the reason. Add ### subheadings freely. -->
+     Every ## section is required. When one doesn't apply, keep the heading and
+     write "None." with the reason. Add ### subheadings freely. Replace or
+     delete everything in <angle brackets>. `pnpm check:pr-body <file>` checks
+     all of this, and CI runs it on every PR that is not a draft. -->
 
 ## Changelog
 
-<!-- CI checks this section; the release job renders it into CHANGELOG.md and the GitHub
+<!-- The release job renders this section into CHANGELOG.md and the GitHub
      Release. Do not edit CHANGELOG.md in this PR. Write `### Added`, `### Changed`,
      `### Fixed` (also `### Upgrade notes`, `### Deprecated`, `### Removed`, `### Security`) blocks
      of `- ` bullets that say what changes for someone using the package, or replace the section
@@ -41,8 +43,8 @@
 
 ### <behavior change>
 
-- Before (`main`): ...
-- After (this branch): ...
+- Before (`main`): <what happens>
+- After (this branch): <what happens>
 
 ## Benchmarks
 
@@ -73,13 +75,13 @@
      about, including fixes found along the way and anything added during
      review. Line counts come from `git diff --numstat origin/main...HEAD`,
      excluding lockfiles; parts sharing a file are approximate, the total is
-     exact. Below the table, explain how a part works only where the diff alone
+     exact. A change missing from this table should not be in the diff. Below the table, explain how a part works only where the diff alone
      would not make it clear. -->
 
-| #   | Part                | Why it's here | Key paths | Source      | Tests       | Docs        |
-| --- | ------------------- | ------------- | --------- | ----------- | ----------- | ----------- |
-| 1   | <part>              | <reason>      | `<path>`  | +N / -N     | +N / -N     | +N / -N     |
-|     | **Total (N files)** |               |           | **+N / -N** | **+N / -N** | **+N / -N** |
+| #   | Part                  | Why it's here | Key paths | Source          | Tests           | Docs            |
+| --- | --------------------- | ------------- | --------- | --------------- | --------------- | --------------- |
+| 1   | <part>                | <reason>      | `<path>`  | +<N> / -<N>     | +<N> / -<N>     | +<N> / -<N>     |
+|     | **Total (<N> files)** |               |           | **+<N> / -<N>** | **+<N> / -<N>** | **+<N> / -<N>** |
 
 ## Compatibility and risk
 
@@ -91,29 +93,36 @@
        `release:patch`).
      - Exports, tarball, and node-free entries: new/changed subpath exports,
        `meridianRuntime.nodeFreeEntries`, or dependency range changes.
+     - Runtimes: what changes for Node (`engines.node`), browsers or the oldest
+       supported TypeScript.
      - Rollback: what reverting this PR or pinning the previous version leaves
        behind.
      - Where to look: the two or three riskiest files or behaviors. -->
 
-- Breaking or changed for consumers:
-- Exports, tarball, and node-free entries:
-- Rollback:
-- Where to look:
+- Breaking or changed for consumers: <what>
+- Exports, tarball, and node-free entries: <what>
+- Runtimes: <what>
+- Rollback: <what it leaves behind>
+- Where to look: <files or behaviors>
 
 ## Verification
 
 <!-- What you ran and what you saw, expected against observed.
      - Host tryout: when tested linked into Flow or Voluma (`pnpm dev` +
        `link:`), what you ran and saw; otherwise "None" with the reason.
+     - Live models: which provider and model each live run used and why; "None"
+       with the reason when mocks or conformance suites cover it.
      - Tests: each test added, changed or deleted, with the risk it protects or
        why deleting it is safe.
      - Not exercised: what you didn't run, and why.
-     - Gates: `pnpm check` (Biome, typecheck, tests, `pnpm check:package`). -->
+     - Gates: `pnpm check` on the final commit, tarball check included, and any
+       suite it skipped on your machine. -->
 
-- Host tryout:
-- Tests:
-- Not exercised:
-- Gates:
+- Host tryout: <what you ran and saw>
+- Live models: <provider, model and what they showed>
+- Tests: <added, changed or deleted, and why>
+- Not exercised: <what and why>
+- Gates: <commands and results>
 
 ## Deferred
 
@@ -129,12 +138,17 @@
      related PRs and issues (including Flow/Voluma PRs) and how they relate,
      the AGENTS.md, .context/ or README pages it updated (or why none needed
      it), what someone does right after merge, and every spawn whose work it
-     carries. -->
+     carries.
+     The spawn table shows which agents wrote, reviewed and verified the
+     change: the Meridian spawn ID (`p` and digits), the agent profile, the
+     model it actually ran on, and what it did. A PR into `main` needs at least
+     one row. When no spawn carried any work, replace the table with a line
+     such as `Spawns: none — direct edit by the owner.` -->
 
-- Work item:
-- Related:
-- Docs updated:
-- After merge:
+- Work item: <name, or "Direct maintenance.">
+- Related: <PRs and issues>
+- Docs updated: <pages, or why none>
+- After merge: <next step, or "Nothing.">
 
 | Spawn | Agent   | Model   | Role                                            |
 | ----- | ------- | ------- | ----------------------------------------------- |

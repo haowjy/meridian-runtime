@@ -140,8 +140,10 @@
     "format:write": "biome check --write .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
+    "check:links": "node tools/check-links.mjs",
     "check:package": "node tools/check-package.mjs",
-    "check": "pnpm lint && pnpm typecheck && pnpm test && pnpm check:package"
+    "check:pr-body": "node tools/check-pr-body.mjs",
+    "check": "pnpm lint && pnpm check:links && pnpm typecheck && pnpm test && pnpm check:package"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.8.0",

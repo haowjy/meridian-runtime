@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The release process's steps, run by .github/workflows/release.yml and pr-body.yml.
+// The release process's steps, run by .github/workflows/release.yml.
 //
 //   release              release the package if a PR since the last tag changed what ships: bump
 //                        its version, render CHANGELOG.md, commit `release: v<version>`, tag
@@ -11,8 +11,6 @@
 //                        create a GitHub Release for every `v*` tag that has none and is on npm, or
 //                        is in `published` (a JSON array of release objects whose publish this run
 //                        just succeeded at: the registry can lag a publish by minutes).
-//   validate-pr <body-file> <base-ref>
-//                        the PR body has a valid `## Changelog` and CHANGELOG.md is not edited.
 //
 // Env for `release` and `github-releases`: GH_TOKEN, GITHUB_REPOSITORY (and GITHUB_OUTPUT).
 import { execFileSync } from "node:child_process";
@@ -351,27 +349,12 @@ function githubReleases(published = "[]") {
   }
 }
 
-function validatePr(bodyFile, baseRef) {
-  const { errors } = parseNotes(readFileSync(bodyFile, "utf8"));
-  // Three dots: only what this PR changed, not what the base gained since (a release commit).
-  const edited = git("diff", "--name-only", `origin/${baseRef}...HEAD`)
-    .split("\n")
-    .filter((p) => p === "CHANGELOG.md");
-  if (edited.length)
-    errors.push(
-      "CHANGELOG.md is edited; the release job owns it, and renders entries from '## Changelog'",
-    );
-  for (const error of errors) console.log(`::error::${error}`);
-  if (errors.length) process.exit(1);
-}
-
 const [command, ...args] = process.argv.slice(2);
 if (import.meta.filename === process.argv[1]) {
   const commands = {
     release,
     resolve: () => resolve(args[0]),
     "github-releases": () => githubReleases(args[0]),
-    "validate-pr": () => validatePr(args[0], args[1]),
   };
   if (!commands[command]) die(`usage: release.mjs ${Object.keys(commands).join("|")}`);
   commands[command]();
