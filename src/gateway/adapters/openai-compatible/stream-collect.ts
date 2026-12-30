@@ -58,8 +58,7 @@ interface StreamAccumulator {
   // sometimes across different chunks.
   toolCalls: Map<number, { id?: string; name: string; arguments: string; pendingDeltas: string[] }>;
   usage: Usage;
-  /** OpenRouter alone says what it charged. Another host's `cost` could be in any unit. */
-  readsCost: boolean;
+  reportsCostUsd: boolean;
   costUsd: number | undefined;
   finishReason: FinishReason | null;
   model: string;
@@ -82,6 +81,7 @@ export function createStreamAccumulator(
   provider: string,
   /** Set for a host with `reasoningDetails`: the name it knows the model by. */
   openRouterName?: string,
+  reportsCostUsd = false,
 ): StreamAccumulator {
   return {
     contentParts: [],
@@ -91,7 +91,7 @@ export function createStreamAccumulator(
     reasoningDetails: openRouterName && !CLAUDE.test(openRouterName) ? [] : undefined,
     toolCalls: new Map(),
     usage: emptyUsage(),
-    readsCost: openRouterName !== undefined,
+    reportsCostUsd,
     costUsd: undefined,
     // Null until a choice names its finish: a body that ends before it was cut, not finished.
     finishReason: null,
@@ -235,6 +235,7 @@ export function* eventsFromOpenAIChunk(
       completion_tokens_details?: { reasoning_tokens?: number };
       prompt_tokens_details?: { cached_tokens?: number };
       cost?: unknown;
+      is_byok?: boolean;
     } | null;
   },
   acc: StreamAccumulator,
@@ -261,9 +262,9 @@ export function* eventsFromOpenAIChunk(
       ...(cacheReadTokens ? { cacheReadTokens } : {}),
     };
     assertValidUsage(usage);
-    const { cost } = chunk.usage;
-    if (acc.readsCost && typeof cost === "number" && Number.isFinite(cost) && cost >= 0)
-      acc.costUsd = cost;
+    // With `is_byok`, OpenRouter called the lab on the account's own lab key: `cost` is only its fee.
+    const { cost, is_byok } = chunk.usage;
+    if (acc.reportsCostUsd && !is_byok && typeof cost === "number" && cost >= 0) acc.costUsd = cost;
     if ((usage.inputTokens > 0 || usage.outputTokens > 0) && !sameUsage(usage, acc.usage)) {
       applyUsage(acc, usage);
       yield { type: "usage", usage };

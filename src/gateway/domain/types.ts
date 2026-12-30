@@ -412,8 +412,8 @@ export interface GenerateResult {
   finishReason: FinishReason | null;
   usage: Usage;
   /**
-   * What the host says it charged for the call, in USD. Only a host with `reasoningDetails` reports
-   * it, with its final usage, so a stream that was cut short has none.
+   * What a host with `reportsCostUsd` says it charged for this call, to the account whose key made it.
+   * Left out when the stream ended before the host said, so missing is unknown and 0 is free.
    */
   costUsd?: number;
   model: string;
@@ -506,11 +506,17 @@ export interface ProviderConfig {
    * The host speaks OpenRouter's `reasoning` and `reasoning_details`: it streams a model's thinking in
    * both, and takes the details back, signatures and encrypted data included. Set, thinking goes back
    * to the model that wrote it, which some models need between tool calls, except to Claude, which can
-   * refuse it after a change to the prompt. What it charged is read from `usage.cost` into
-   * `GenerateResult.costUsd`. Unset, visible thinking is read from `reasoning_content` and none is
-   * sent back, since strict endpoints reject unknown fields. Only the `openai-compatible` adapter reads this.
+   * refuse it after a change to the prompt. Unset, visible thinking is
+   * read from `reasoning_content` and none is sent back, since strict endpoints reject unknown
+   * fields. Only the `openai-compatible` adapter reads this.
    */
   reasoningDetails?: true;
+  /**
+   * The host ends a reply with what it charged, in USD, as `usage.cost`, as OpenRouter does. Off by
+   * default because another host's `cost` could be in any unit. Only the `openai-compatible` adapter
+   * reads this.
+   */
+  reportsCostUsd?: true;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
   skipThoughtSignatureValidator?: boolean;
   /**

@@ -47,6 +47,7 @@ export function createOpenAICompatibleAdapter(config: ProviderConfig): ProviderA
         model.id,
         providerId,
         config.reasoningDetails && (model.providerModelId ?? model.id),
+        config.reportsCostUsd,
       );
       const { client, fetch: baseFetch } = clientFor(request);
       const attemptClient = options?.onProgress
