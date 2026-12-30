@@ -101,7 +101,9 @@ output is retryable. Backoff honors provider retry hints and is abort-aware.
 A failed attempt that is retried and has a `result` is reported as `attempt.discarded` before the
 backoff. It is its own event, not a list on the terminal result, because a stop during backoff has
 no terminal result, and so that `end` and `error` keep describing only the reply: a host that charges for
-the reply can ignore the event, and one that tracks what providers cost adds each one.
+the reply can ignore the event, and one that tracks what providers cost adds each one. Where
+`ProviderConfig.reportsCostUsd` is set, `costUsd` on a result is the host's own number: use it when it is
+there and estimate when it isn't. A result can have no usage and still have a cost.
 The gateway never falls back to another provider. A host that does so makes a second `stream()`
 call, and every `result` names the provider and model that produced it.
 Each attempt has an inactivity stall timer and an absolute ceiling timer on one

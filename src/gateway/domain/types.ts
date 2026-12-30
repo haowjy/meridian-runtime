@@ -411,6 +411,11 @@ export interface GenerateResult {
   /** Null when the call was stopped: the adapter's finish reason then says nothing true. */
   finishReason: FinishReason | null;
   usage: Usage;
+  /**
+   * What a host with `reportsCostUsd` says it charged for this call, to the account whose key made it.
+   * Left out when the stream ended before the host said, so missing is unknown and 0 is free.
+   */
+  costUsd?: number;
   model: string;
   provider: string;
   /** Set on a cancelled or failed stream that reported no usage: the call is unmetered, not free. */
@@ -506,6 +511,12 @@ export interface ProviderConfig {
    * fields. Only the `openai-compatible` adapter reads this.
    */
   reasoningDetails?: true;
+  /**
+   * The host ends a reply with what it charged, in USD, as `usage.cost`, as OpenRouter does. Off by
+   * default because another host's `cost` could be in any unit. Only the `openai-compatible` adapter
+   * reads this.
+   */
+  reportsCostUsd?: true;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
   skipThoughtSignatureValidator?: boolean;
   /**
