@@ -58,6 +58,9 @@ interface StreamAccumulator {
   // sometimes across different chunks.
   toolCalls: Map<number, { id?: string; name: string; arguments: string; pendingDeltas: string[] }>;
   usage: Usage;
+  /** OpenRouter alone says what it charged. Another host's `cost` could be in any unit. */
+  readsCost: boolean;
+  costUsd: number | undefined;
   finishReason: FinishReason | null;
   model: string;
   provider: string;
@@ -88,6 +91,8 @@ export function createStreamAccumulator(
     reasoningDetails: openRouterName && !CLAUDE.test(openRouterName) ? [] : undefined,
     toolCalls: new Map(),
     usage: emptyUsage(),
+    readsCost: openRouterName !== undefined,
+    costUsd: undefined,
     // Null until a choice names its finish: a body that ends before it was cut, not finished.
     finishReason: null,
     model,
@@ -154,6 +159,7 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
     toolCalls,
     finishReason: acc.finishReason,
     usage: acc.usage,
+    ...(acc.costUsd === undefined ? {} : { costUsd: acc.costUsd }),
     model: acc.model,
     provider: acc.provider,
   };
@@ -228,6 +234,7 @@ export function* eventsFromOpenAIChunk(
       total_tokens?: number;
       completion_tokens_details?: { reasoning_tokens?: number };
       prompt_tokens_details?: { cached_tokens?: number };
+      cost?: unknown;
     } | null;
   },
   acc: StreamAccumulator,
@@ -254,6 +261,9 @@ export function* eventsFromOpenAIChunk(
       ...(cacheReadTokens ? { cacheReadTokens } : {}),
     };
     assertValidUsage(usage);
+    const { cost } = chunk.usage;
+    if (acc.readsCost && typeof cost === "number" && Number.isFinite(cost) && cost >= 0)
+      acc.costUsd = cost;
     if ((usage.inputTokens > 0 || usage.outputTokens > 0) && !sameUsage(usage, acc.usage)) {
       applyUsage(acc, usage);
       yield { type: "usage", usage };

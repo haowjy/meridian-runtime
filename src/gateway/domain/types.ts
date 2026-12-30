@@ -411,6 +411,11 @@ export interface GenerateResult {
   /** Null when the call was stopped: the adapter's finish reason then says nothing true. */
   finishReason: FinishReason | null;
   usage: Usage;
+  /**
+   * What the host says it charged for the call, in USD. Only a host with `reasoningDetails` reports
+   * it, with its final usage, so a stream that was cut short has none.
+   */
+  costUsd?: number;
   model: string;
   provider: string;
   /** Set on a cancelled or failed stream that reported no usage: the call is unmetered, not free. */
@@ -501,9 +506,9 @@ export interface ProviderConfig {
    * The host speaks OpenRouter's `reasoning` and `reasoning_details`: it streams a model's thinking in
    * both, and takes the details back, signatures and encrypted data included. Set, thinking goes back
    * to the model that wrote it, which some models need between tool calls, except to Claude, which can
-   * refuse it after a change to the prompt. Unset, visible thinking is
-   * read from `reasoning_content` and none is sent back, since strict endpoints reject unknown
-   * fields. Only the `openai-compatible` adapter reads this.
+   * refuse it after a change to the prompt. What it charged is read from `usage.cost` into
+   * `GenerateResult.costUsd`. Unset, visible thinking is read from `reasoning_content` and none is
+   * sent back, since strict endpoints reject unknown fields. Only the `openai-compatible` adapter reads this.
    */
   reasoningDetails?: true;
   /** Gemini endpoint accepts the signature-validator sentinel. Defaults to true (Developer API); set false for Vertex. */
