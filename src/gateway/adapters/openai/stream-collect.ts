@@ -75,6 +75,8 @@ interface StreamAccumulator {
   finishReason: FinishReason | null;
   model: string;
   provider: string;
+  /** The id the provider gave this response, once it said it. */
+  providerResponseId?: string;
 }
 
 interface ReasoningItemEntry {
@@ -587,6 +589,8 @@ export function* eventsFromResponseStreamEvent(
     // Lifecycle/content-part boundary events are useful for the provider stream
     // but do not add canonical content beyond deltas/items already handled.
     case "response.created":
+      acc.providerResponseId = event.response.id;
+      break;
     case "response.in_progress":
     case "response.content_part.added":
     case "response.content_part.done":
@@ -695,5 +699,6 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
     usage: acc.usage,
     model: acc.model,
     provider: acc.provider,
+    ...(acc.providerResponseId ? { providerResponseId: acc.providerResponseId } : {}),
   };
 }

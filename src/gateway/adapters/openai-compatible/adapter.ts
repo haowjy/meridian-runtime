@@ -56,18 +56,25 @@ export function createOpenAICompatibleAdapter(config: ProviderConfig): ProviderA
       return streamProvider({
         start: { type: "start", model: model.id, provider: providerId },
         signal: request.signal,
-        open: () =>
-          attemptClient.chat.completions.create(
-            {
-              ...toOpenAIChatCompletionParams(request, model, call, {
-                continuousUsageStats: config.continuousUsageStats,
-                promptCacheKeyField: config.promptCacheKeyField,
-                reasoningDetails: config.reasoningDetails,
-              }),
-              stream: true,
-            },
-            { signal: request.signal },
-          ),
+        open: async () => {
+          const { data, response } = await attemptClient.chat.completions
+            .create(
+              {
+                ...toOpenAIChatCompletionParams(request, model, call, {
+                  continuousUsageStats: config.continuousUsageStats,
+                  promptCacheKeyField: config.promptCacheKeyField,
+                  reasoningDetails: config.reasoningDetails,
+                }),
+                stream: true,
+              },
+              { signal: request.signal },
+            )
+            .withResponse();
+          // OpenRouter names the generation before any chunk, so a call stopped before its first
+          // chunk can still be looked up.
+          acc.providerResponseId ??= response.headers.get("x-generation-id") ?? undefined;
+          return data;
+        },
         events: (chunk) => eventsFromOpenAIChunk(chunk, acc),
         result: () => buildGenerateResult(acc),
       });

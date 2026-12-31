@@ -419,6 +419,12 @@ export interface GenerateResult {
   costUsd?: number;
   model: string;
   provider: string;
+  /**
+   * The id the provider gave this response, once it has said it (Anthropic's message id, OpenAI's
+   * response or completion id, OpenRouter's generation id). Kept on a stopped or failed call too, so
+   * a host that can be asked later what a call cost can be asked about this one.
+   */
+  providerResponseId?: string;
   /** Set on a cancelled or failed stream that reported no usage: the call is unmetered, not free. */
   meteringStatus?: "missing_usage";
   /**

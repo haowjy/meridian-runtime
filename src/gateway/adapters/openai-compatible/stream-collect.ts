@@ -63,6 +63,8 @@ interface StreamAccumulator {
   finishReason: FinishReason | null;
   model: string;
   provider: string;
+  /** The id the provider gave this response, once it said it. */
+  providerResponseId?: string;
 }
 
 function emptyUsage(): Usage {
@@ -162,6 +164,7 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
     ...(acc.costUsd === undefined ? {} : { costUsd: acc.costUsd }),
     model: acc.model,
     provider: acc.provider,
+    ...(acc.providerResponseId ? { providerResponseId: acc.providerResponseId } : {}),
   };
 }
 
@@ -243,6 +246,7 @@ export function* eventsFromOpenAIChunk(
   },
   acc: StreamAccumulator,
 ): Generator<StreamEvent> {
+  acc.providerResponseId ??= chunk.id || undefined;
   if (chunk.usage) {
     // OpenAI-compatible providers deliver cumulative usage on the final chunk
     // (or a trailing usage-only chunk) when stream_options.include_usage is

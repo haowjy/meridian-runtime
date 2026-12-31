@@ -34,6 +34,8 @@ export interface StreamAccumulator {
   finishReason: FinishReason | null;
   model: string;
   provider: string;
+  /** The id the provider gave this response, once it said it. */
+  providerResponseId?: string;
   /** Whether this call pays for what it writes to the cache. */
   paysCacheWrites: boolean;
 }
@@ -160,6 +162,7 @@ export function* eventsFromGeminiChunk(
   chunk: GenerateContentResponse,
   acc: StreamAccumulator,
 ): Generator<StreamEvent> {
+  acc.providerResponseId ??= chunk.responseId;
   if (chunk.usageMetadata) {
     const usage = usageOf(chunk.usageMetadata, acc.paysCacheWrites);
     if (!sameUsage(usage, acc.usage)) {
@@ -224,5 +227,6 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
     usage: acc.usage,
     model: acc.model,
     provider: acc.provider,
+    ...(acc.providerResponseId ? { providerResponseId: acc.providerResponseId } : {}),
   };
 }
