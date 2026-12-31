@@ -413,6 +413,7 @@ export interface GenerateResult {
   usage: Usage;
   /**
    * What a host with `reportsCostUsd` says it charged for this call, to the account whose key made it.
+   * Where OpenRouter used a lab key saved in that account, it includes what the lab charged.
    * Left out when the stream ended before the host said, so missing is unknown and 0 is free.
    */
   costUsd?: number;
