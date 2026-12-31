@@ -213,6 +213,8 @@ function addDetail(details: ReasoningDetail[], next: ReasoningDetail): void {
   last[field] = joined;
 }
 
+const isCost = (value: unknown): value is number => typeof value === "number" && value >= 0;
+
 export function* eventsFromOpenAIChunk(
   chunk: {
     id?: string;
@@ -236,6 +238,7 @@ export function* eventsFromOpenAIChunk(
       prompt_tokens_details?: { cached_tokens?: number };
       cost?: unknown;
       is_byok?: boolean;
+      cost_details?: { upstream_inference_cost?: unknown } | null;
     } | null;
   },
   acc: StreamAccumulator,
@@ -262,9 +265,11 @@ export function* eventsFromOpenAIChunk(
       ...(cacheReadTokens ? { cacheReadTokens } : {}),
     };
     assertValidUsage(usage);
-    // With `is_byok`, OpenRouter called the lab on the account's own lab key: `cost` is only its fee.
-    const { cost, is_byok } = chunk.usage;
-    if (acc.reportsCostUsd && !is_byok && typeof cost === "number" && cost >= 0) acc.costUsd = cost;
+    // With `is_byok`, OpenRouter called the host on the account's own key there: `cost` is only its
+    // fee, and the host charges that account the rest.
+    const { cost, is_byok, cost_details } = chunk.usage;
+    const upstream = is_byok ? cost_details?.upstream_inference_cost : 0;
+    if (acc.reportsCostUsd && isCost(cost) && isCost(upstream)) acc.costUsd = cost + upstream;
     if ((usage.inputTokens > 0 || usage.outputTokens > 0) && !sameUsage(usage, acc.usage)) {
       applyUsage(acc, usage);
       yield { type: "usage", usage };
