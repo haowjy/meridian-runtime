@@ -66,6 +66,8 @@ interface StreamAccumulator {
   finishReason: FinishReason | null;
   model: string;
   provider: string;
+  /** The id the provider gave this response, once it said it. */
+  providerResponseId?: string;
 }
 
 interface ReasoningBlockEntry {
@@ -188,6 +190,7 @@ export function* eventsFromAnthropicStreamEvent(
   // block-indexed state for the final source-ordered GenerateResult.
   switch (event.type) {
     case "message_start": {
+      acc.providerResponseId = event.message.id;
       // message_start carries early usage (usually input-side counts from the
       // initial request processing). Keep it so usage is available even before
       // the terminal message_delta arrives with final token totals.
@@ -413,5 +416,6 @@ export function buildGenerateResult(acc: StreamAccumulator): GenerateResult {
     ...(outputUsageIncomplete ? { outputUsageIncomplete: true as const } : {}),
     model: acc.model,
     provider: acc.provider,
+    ...(acc.providerResponseId ? { providerResponseId: acc.providerResponseId } : {}),
   };
 }

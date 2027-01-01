@@ -104,6 +104,11 @@ no terminal result, and so that `end` and `error` keep describing only the reply
 the reply can ignore the event, and one that tracks what providers cost adds each one. Where
 `ProviderConfig.reportsCostUsd` is set, `costUsd` on a result is the host's own number: use it when it is
 there and estimate when it isn't. A result can have no usage and still have a cost.
+`providerResponseId` is set as soon as the provider names the response, so a stopped call has it
+too when it got that far: a host whose provider can be asked later what one call cost (OpenRouter's
+`GET /generation?id=`) asks about a call that ended without its cost. The `openai-compatible`
+adapter takes it from OpenRouter's `x-generation-id` header, which arrives before any chunk, else
+from the first chunk's `id`.
 The gateway never falls back to another provider. A host that does so makes a second `stream()`
 call, and every `result` names the provider and model that produced it.
 Each attempt has an inactivity stall timer and an absolute ceiling timer on one
